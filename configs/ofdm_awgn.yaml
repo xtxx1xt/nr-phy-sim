@@ -1,0 +1,32 @@
+# Day 3: PDSCH slot through CP-OFDM over AWGN vs. exact theory.
+#   nrsim run configs/ofdm_awgn.yaml -j 0 --check
+experiment: ofdm_awgn
+seed: 2026
+workers: 1
+output_dir: results/ofdm_awgn
+
+stop:
+  target_errors: 1000    # bit errors per point
+  max_trials: 2000       # slots per point
+  min_trials: 20         # >= 122k data REs even at high BER, where the curve is flat and
+                         # a small BER error looks like a large dB gap
+  count: bit
+
+params:
+  mu: 1                  # 30 kHz SCS
+  n_rb: 51               # 20 MHz channel (38.101-1 Table 5.3.2-1); FFT 1024, fs 30.72 MHz
+  start_symbol: 2        # symbols 0-1 left for PDCCH
+  dmrs:
+    type_a_position: 2
+    additional_position: 1      # DM-RS at l = 2 and 11
+    n_id: 0
+    n_scid: 0
+    cdm_groups_without_data: 2
+  demapper: maxlog
+  gap_tolerance_db: 0.2
+  min_errors_for_check: 100
+  modulations:
+    QPSK:   {ebn0_db: [0, 2, 4, 6, 8, 10]}
+    16QAM:  {ebn0_db: [0, 2, 4, 6, 8, 10, 12, 14]}
+    64QAM:  {ebn0_db: [0, 2, 4, 6, 8, 10, 12, 14, 16, 18]}
+    256QAM: {ebn0_db: [4, 6, 8, 10, 12, 14, 16, 18, 20, 22]}
