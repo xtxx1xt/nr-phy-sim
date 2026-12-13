@@ -1,0 +1,3 @@
+# Optional tools for interactive work (not needed by CI).
+-r requirements.txt
+ipykernel==6.29.5

@@ -1,0 +1,24 @@
+# Day 2: uncoded QAM over AWGN vs. exact theory.
+#   nrsim run configs/awgn_ber.yaml -j 0          full run (about a minute on a laptop)
+#   nrsim run configs/awgn_ber.yaml --quick       debugging run (seconds)
+experiment: awgn_ber
+seed: 2026
+workers: 1               # override with -j; 0 = all cores
+output_dir: results/awgn_ber
+
+stop:
+  target_errors: 1000    # bit errors per point; ~+/-6% relative accuracy at 95% confidence
+  max_trials: 500        # x 100k symbols caps the deepest points
+  min_trials: 1
+  count: bit
+
+params:
+  symbols_per_trial: 100000
+  demapper: maxlog       # maxlog | logmap (identical hard decisions for uncoded QAM)
+  gap_tolerance_db: 0.2  # acceptance: |simulated - theory| in dB at equal BER
+  min_errors_for_check: 100
+  modulations:
+    QPSK:   {ebn0_db: [0, 2, 4, 6, 8, 10]}
+    16QAM:  {ebn0_db: [0, 2, 4, 6, 8, 10, 12, 14]}
+    64QAM:  {ebn0_db: [0, 2, 4, 6, 8, 10, 12, 14, 16, 18]}
+    256QAM: {ebn0_db: [4, 6, 8, 10, 12, 14, 16, 18, 20, 22]}
