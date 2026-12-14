@@ -1,0 +1,41 @@
+# Day 4: PDSCH over CP-OFDM in TDL fading, ideal CSI + one-tap equaliser, vs. Rayleigh theory.
+#   nrsim run configs/ofdm_fading.yaml -j 0 --check
+# Try: --set params.channel.delay_spread_ns=300   (channel longer than the CP -> ISI floor)
+#      --set params.channel.max_doppler_hz=1000   (ICI floor at high SNR)
+experiment: ofdm_fading
+seed: 2026
+workers: 1
+output_dir: results/ofdm_fading
+
+stop:
+  target_errors: 5000    # enough for the link check (~0.06 dB noise std)
+  max_trials: 3000       # slots per point
+  min_trials: 600        # a slot holds only ~3-4 independent fades (coherence bandwidth ~5 MHz),
+  count: bit             # so the ensemble curve needs many slots to settle
+
+params:
+  mu: 1
+  n_rb: 51
+  start_symbol: 2
+  dmrs:
+    type_a_position: 2
+    additional_position: 1
+    cdm_groups_without_data: 2
+  channel:
+    profile: TDL-C              # TDL-A or TDL-C (38.901 Tables 7.7.2-1 / 7.7.2-3)
+    delay_spread_ns: 100        # 38.901 Table 7.7.3-1 "nominal"; channel stays inside the CP
+    max_doppler_hz: 10          # ~3 km/h at 3.5 GHz: negligible ICI
+    n_sinusoids: 16
+  receiver:
+    csi: perfect                # Day 5: ls, lmmse
+  demapper: maxlog
+  link_tolerance_db: 0.25       # --check: measured vs. expected BER given the channels drawn
+                                # (ensemble gap vs. Rayleigh theory is reported, not checked:
+                                #  see the docstring of experiments/ofdm_fading.py)
+  min_errors_for_check: 500
+  plot_floor: 1.0e-4
+  modulations:
+    QPSK:   {ebn0_db: [0, 5, 10, 15, 20, 25, 30]}
+    16QAM:  {ebn0_db: [0, 5, 10, 15, 20, 25, 30]}
+    64QAM:  {ebn0_db: [5, 10, 15, 20, 25, 30, 35]}
+    256QAM: {ebn0_db: [10, 15, 20, 25, 30, 35]}

@@ -4,8 +4,9 @@ A 5G NR physical-layer link-level simulator, written to 3GPP TS 38.211 / 38.212 
 with digital mitigation of RF impairments. Every block is validated against closed-form theory or a
 reference implementation, and the checks run in CI.
 
-> Status: **Day 3.** QAM mapping and soft demapping, the Monte Carlo engine, NR numerology,
-> PDSCH DM-RS and CP-OFDM are done and validated. Channel models, estimation, LDPC and MIMO follow.
+> Status: **Day 4.** QAM mapping and soft demapping, the Monte Carlo engine, NR numerology,
+> PDSCH DM-RS, CP-OFDM and 38.901 TDL fading channels are done and validated. Channel estimation,
+> LDPC and MIMO follow.
 
 ## Results so far
 
@@ -17,6 +18,12 @@ reference implementation, and the checks run in CI.
 | Gold sequence (38.211 §5.2.1) | matches an independent bit-by-bit implementation |
 | OFDM loopback without noise, mu = 0..2, up to 273 RB | EVM below −250 dB (numerically exact) |
 | Full PDSCH slot (DM-RS + data) through CP-OFDM in AWGN, 33 points | worst gap **0.06 dB** from theory |
+| TDL-A / TDL-C tables (38.901 Tables 7.7.2-1, 7.7.2-3) | rms delay spread 1.0000 as normalised in the spec |
+| Tap-gain time correlation vs. Jakes J0(2π f_D τ) | max error 0.017 |
+| Frequency correlation of H vs. Fourier transform of the PDP | max error 0.012 |
+| Deep-fade tail, P(\|H\|² < x) vs. Rayleigh, x = 0.001 … 1, 10⁵ draws | within 2.1 standard deviations |
+| Static channel within the CP, ideal CSI | Y = H·X to −274 dB |
+| OFDM in TDL-C fading, ideal CSI: measured vs. expected BER for the drawn channels, 27 points | worst gap **0.08 dB** |
 
 ![Uncoded QAM BER](docs/figures/ber_awgn.png)
 
@@ -25,6 +32,31 @@ With two CDM groups without data the odd subcarriers stay empty and the DM-RS is
 (38.214 Table 4.1-1); with one group they carry data.
 
 ![PDSCH resource grid](docs/figures/resource_grid.png)
+
+### Fading channel (Day 4)
+
+The TDL channel reproduces its definition: the power-delay profiles of TR 38.901, Jakes time
+correlation, and a frequency correlation equal to the Fourier transform of the PDP (its 0.5 point is
+the coherence bandwidth: about 5.5 MHz for TDL-C at 100 ns).
+
+![TDL power-delay profiles](docs/figures/tdl_pdp.png)
+![Time correlation](docs/figures/tdl_time_correlation.png)
+![Frequency correlation](docs/figures/tdl_frequency_correlation.png)
+![One channel realisation](docs/figures/tdl_channel_time_frequency.png)
+
+With ideal CSI and a one-tap equaliser every resource element sees flat Rayleigh fading, so the BER
+follows the Rayleigh average (solid) instead of the AWGN curve (dashed): about 10 dB per decade
+instead of a waterfall.
+
+![BER in TDL-C fading](docs/figures/ber_ofdm_fading.png)
+
+**How the fading link is validated.** A slot holds only 3–4 independent fades (coherence bandwidth
+~5 MHz against an 18 MHz signal), and at high SNR the errors come from rare deep fades, so the
+simulated curve settles on the Rayleigh curve only slowly (±0.7 dB after 600 slots per point).
+Instead of simulating for hours, each trial also computes the bit errors *expected* for the channel
+it drew, Σ m·P_b,AWGN(|H|² E_b/N_0). Measured and expected errors share the channel draws, so their
+difference carries only the noise randomness: they agree within 0.08 dB at every point. The fading
+statistics themselves, including the deep-fade tail, are checked separately with 10⁵ channel draws.
 
 ## Setup (macOS Intel or Apple silicon, Linux)
 
@@ -78,6 +110,8 @@ src/nrsim/
   nr/sequences.py    Gold sequence c(n) (38.211 §5.2.1)
   nr/dmrs.py         PDSCH DM-RS type 1, single symbol, ports 1000-1003 (38.211 §7.4.1.1)
   nr/pdsch.py        data RE mask and mapping, k first then l (38.211 §7.3.1.5-6)
+  channel/tdl.py     TDL-A / TDL-C (38.901 §7.7.2): delay scaling, sum-of-sinusoids Jakes fading,
+                     fractional-delay filters, time-varying convolution, ideal CSI
   ofdm.py            CP-OFDM modulation / demodulation with a unitary FFT
   metrics.py         EVM, NMSE
   theory.py          closed-form reference curves and the "gap in dB" metric
@@ -98,6 +132,11 @@ tests/               unit tests per block + regression tests against theory
   SNR always means Es/N0 per RE.
 - Simplifications are listed at the top of each module (e.g. the bandwidth part starts at CRB 0;
   PDSCH mapping type A to the end of the slot).
+- Fading channels have unit average power (E|H|² = 1), so average SNR per RE is still 1/N0. Each tap
+  is a windowed-sinc fractional-delay filter with an 8-sample bulk delay (inside the CP), which
+  appears in H as a linear phase, like an unknown propagation delay.
+- Ideal CSI for a time-varying channel is the tap gains averaged over each symbol's FFT window;
+  Doppler-induced inter-carrier interference is not in H and acts as extra noise.
 - LLR = ln P(b=0|y) / P(b=1|y); positive favours 0; hard decision is `llr < 0`.
 - Each SNR point draws from its own child of `SeedSequence(seed)`, so results are identical
   whether run on 1 core or 8.
@@ -116,15 +155,16 @@ trials. 100 errors gives roughly ±20 % relative accuracy at 95 % confidence; 10
 | `test_numerology.py` | CP lengths per symbol and slot for mu = 0..4; 1 ms subframes; FFT sizes; DC subcarrier |
 | `test_dmrs.py` | Gold sequence vs. bit-level reference; c_init; DM-RS positions table; comb offsets; absolute sequence index; QPSK values and 3 dB boost; OCC orthogonality; data RE counts |
 | `test_ofdm.py` | lossless loopback; CP is the symbol tail; energy per symbol; subcarrier frequency; noise per RE; batched grids; PDSCH-over-OFDM BER vs. theory |
+| `test_tdl.py` | tables normalised; delay scaling; in-band accuracy of the delay filters; interpolated vs. exact fading; Y = H·X; tap powers; Jakes correlation; frequency correlation; Rayleigh tail; fading link vs. expected errors |
 
 CI (GitHub Actions) runs the fast suite and a `--quick` smoke run on every push and uploads the figure.
-`pytest` alone also runs the slow full sweeps (about 25 s on two cores).
+`pytest` alone also runs the slow full sweeps (a few minutes on two cores; the fading sweep dominates).
 
 ## Roadmap
 
 - [x] QAM mapping / soft demapping, Monte Carlo engine, AWGN validation
 - [x] OFDM numerology, resource grid, DMRS (38.211)
-- [ ] TDL-A/C channels with Doppler (38.901)
+- [x] TDL-A/C channels with Doppler (38.901)
 - [ ] LS / LMMSE channel estimation, ZF / MMSE equalisation, model-mismatch study
 - [ ] LDPC BG2 encoder, layered normalised min-sum decoder, rate matching (38.212), C++ core, fixed-point study
 - [ ] 2×2 / 4×4 spatial multiplexing: MMSE and K-best / MMSE-SIC

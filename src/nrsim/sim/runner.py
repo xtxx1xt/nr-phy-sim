@@ -6,6 +6,7 @@ An experiment supplies a *trial function*
 
 that simulates one batch (a frame, a slot, or a block of symbols) and returns
 counts with the keys ``bit_errors``, ``bits``, ``block_errors``, ``blocks``.
+Any other numeric key (e.g. ``expected_bit_errors``) is summed into ``PointResult.extra``.
 The engine repeats trials at each SNR point until a stopping rule fires, and
 runs SNR points in parallel.
 
@@ -69,6 +70,7 @@ class PointResult:
     stopped_by: str = ""
     elapsed_s: float = 0.0
     tags: dict = field(default_factory=dict)
+    extra: dict = field(default_factory=dict)
 
     @property
     def ber(self) -> float:
@@ -79,8 +81,8 @@ class PointResult:
         return self.block_errors / self.blocks if self.blocks else float("nan")
 
     def as_row(self) -> dict[str, Any]:
-        row = {k: v for k, v in asdict(self).items() if k != "tags"}
-        row.update(ber=self.ber, bler=self.bler)
+        row = {k: v for k, v in asdict(self).items() if k not in ("tags", "extra")}
+        row.update(ber=self.ber, bler=self.bler, **self.extra)
         return {**self.tags, **row}
 
 
@@ -98,8 +100,11 @@ def run_point(
     t0 = time.perf_counter()
     while True:
         out = trial(params, float(snr_db), rng)
-        for k in _COUNT_KEYS:
-            setattr(res, k, getattr(res, k) + int(out.get(k, 0)))
+        for k, v in out.items():
+            if k in _COUNT_KEYS:
+                setattr(res, k, getattr(res, k) + int(v))
+            else:
+                res.extra[k] = res.extra.get(k, 0.0) + float(v)
         res.trials += 1
         if res.trials >= stop.min_trials and getattr(res, err_key) >= stop.target_errors:
             res.stopped_by = "errors"

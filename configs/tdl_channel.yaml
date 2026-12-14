@@ -1,0 +1,21 @@
+# Day 4: characterise the TDL channel model against 38.901 Section 7.7.2.
+#   nrsim run configs/tdl_channel.yaml --check
+experiment: tdl_channel
+seed: 2026
+output_dir: results/tdl_channel
+
+params:
+  mu: 1
+  n_rb: 51
+  profile: TDL-C               # used for the time-correlation check
+  delay_spread_ns: 100
+  max_doppler_hz: 100
+  realisations: 1000           # ensemble size for the correlation checks
+  tail_realisations: 20000     # static draws for the Rayleigh deep-fade check (x5 subcarriers)
+  correlation_tolerance: 0.05
+  max_shift_subcarriers: 200   # 6 MHz of frequency separation at 30 kHz
+  time_frequency_plot:         # one realisation drawn over time and frequency
+    profile: TDL-C
+    delay_spread_ns: 300
+    max_doppler_hz: 200
+    slots: 20                  # 10 ms

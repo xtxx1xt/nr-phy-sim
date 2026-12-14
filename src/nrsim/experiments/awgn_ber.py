@@ -48,13 +48,13 @@ def build_points(params: dict) -> list[tuple[dict, float, dict]]:
     return points
 
 
-def summarize(results, params: dict) -> dict:
+def summarize(results, params: dict, curve=ber_qam_awgn) -> dict:
     tol = float(params.get("gap_tolerance_db", 0.2))
     min_err = int(params.get("min_errors_for_check", 50))
     gaps = []
     for r in results:
         if r.bit_errors >= min_err:
-            g = snr_gap_db(r.ber, r.snr_db, r.tags["modulation"])
+            g = snr_gap_db(r.ber, r.snr_db, r.tags["modulation"], curve)
             if np.isfinite(g):
                 gaps.append((r.tags["modulation"], r.snr_db, g))
     worst = max(gaps, key=lambda t: abs(t[2]), default=None)
@@ -67,25 +67,38 @@ def summarize(results, params: dict) -> dict:
     }
 
 
-def plot(results, path: Path | None, title: str = "Uncoded QAM in AWGN: simulation vs. theory"):
-    """Draw simulated points over theory. ``path=None`` returns the figure for a notebook."""
+def plot(results, path: Path | None, title: str = "Uncoded QAM in AWGN: simulation vs. theory",
+         curve=ber_qam_awgn, reference=None, y_floor: float = 1e-6, direct_labels: bool = True):
+    """Draw simulated points over a theory ``curve``; ``path=None`` returns the figure (notebooks).
+
+    ``reference`` optionally adds a second theory curve, dashed (e.g. AWGN under a fading plot).
+    ``direct_labels=False`` relies on the legend alone, for curves that end too close together.
+    """
+    from matplotlib.lines import Line2D
+
     fig, ax = new_axes("Eb/N0 (dB)", "Bit error rate", title)
     names = [n for n in MOD_ORDER if any(r.tags["modulation"] == n for r in results)]
-    y_floor = 1e-6
     for name in names:
         c = series_color(MOD_ORDER.index(name))
         pts = [r for r in results if r.tags["modulation"] == name and r.bit_errors > 0]
         xs = np.array([r.snr_db for r in pts])
-        x_dense = np.linspace(min(xs.min(), 0.0), ebn0_for_ber(y_floor, name), 300)
-        ax.plot(x_dense, ber_qam_awgn(x_dense, name), color=c, linewidth=1.5, label=name)
+        x_dense = np.linspace(min(xs.min(), 0.0), ebn0_for_ber(y_floor, name, curve), 300)
+        ax.plot(x_dense, curve(x_dense, name), color=c, linewidth=1.5, label=name)
+        if reference is not None:
+            x_ref = np.linspace(x_dense[0], ebn0_for_ber(y_floor, name, reference), 200)
+            ax.plot(x_ref, reference(x_ref, name), color=c, linewidth=1.0, linestyle="--", alpha=0.6)
         ax.plot(xs, [r.ber for r in pts], linestyle="none", marker="o", markersize=5,
                 markerfacecolor="white", markeredgecolor=c, markeredgewidth=1.5)
-        # Direct label just right of where the theory curve meets the bottom of the plot.
-        x_end = ebn0_for_ber(y_floor * 3, name)
-        ax.annotate(name, (x_end, y_floor * 3), xytext=(6, 0), textcoords="offset points",
-                    fontsize=8, color=INK_2, va="center")
+        if direct_labels:  # just right of where the theory curve meets the bottom of the plot
+            x_end = ebn0_for_ber(y_floor * 3, name, curve)
+            ax.annotate(name, (x_end, y_floor * 3), xytext=(6, 0), textcoords="offset points",
+                        fontsize=8, color=INK_2, va="center")
     ax.set_ylim(y_floor, 0.5)
-    style_legend(ax, sim_vs_theory_key())
+    key = sim_vs_theory_key()
+    if reference is not None:
+        key.append(Line2D([], [], color=INK_2, linewidth=1.0, linestyle="--", alpha=0.6,
+                          label="AWGN theory (reference)"))
+    style_legend(ax, key)
     return save(fig, path)
 
 
