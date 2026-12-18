@@ -102,12 +102,6 @@ def test_fading_link_matches_expected_errors_for_drawn_channels():
     assert abs(gap) < 0.25
 
 
-def test_estimated_csi_not_yet_available():
-    params = {"modulation": "QPSK", "receiver": {"csi": "ls"}}
-    with pytest.raises(ValueError):
-        ofdm_fading.trial(params, 10.0, np.random.default_rng(0))
-
-
 def test_cli_quick_runs(tmp_path):
     assert main(["run", str(CONFIGS / "tdl_channel.yaml"), "--quick", "--out", str(tmp_path / "tdl")]) == 0
     for f in ("pdp.png", "time_correlation.png", "frequency_correlation.png", "channel_time_frequency.png",

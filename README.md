@@ -4,9 +4,9 @@ A 5G NR physical-layer link-level simulator, written to 3GPP TS 38.211 / 38.212 
 with digital mitigation of RF impairments. Every block is validated against closed-form theory or a
 reference implementation, and the checks run in CI.
 
-> Status: **Day 4.** QAM mapping and soft demapping, the Monte Carlo engine, NR numerology,
-> PDSCH DM-RS, CP-OFDM and 38.901 TDL fading channels are done and validated. Channel estimation,
-> LDPC and MIMO follow.
+> Status: **Day 5.** QAM mapping and soft demapping, the Monte Carlo engine, NR numerology,
+> PDSCH DM-RS, CP-OFDM, 38.901 TDL fading channels, and DM-RS-based LS channel estimation with
+> ZF / MMSE equalisation are done and validated. LMMSE estimation, LDPC and MIMO follow.
 
 ## Results so far
 
@@ -24,6 +24,9 @@ reference implementation, and the checks run in CI.
 | Deep-fade tail, P(\|H\|² < x) vs. Rayleigh, x = 0.001 … 1, 10⁵ draws | within 2.1 standard deviations |
 | Static channel within the CP, ideal CSI | Y = H·X to −274 dB |
 | OFDM in TDL-C fading, ideal CSI: measured vs. expected BER for the drawn channels, 27 points | worst gap **0.08 dB** |
+| LS channel estimate at the DM-RS vs. theory −SNR − 3 dB (3 dB DM-RS boost), 0–35 dB | within **0.03 dB** |
+| LS from DM-RS vs. ideal CSI, TDL-C 100 ns, 3 km/h, 16QAM, at BER 10⁻² | **0.65 dB** (average in time) to 1.2 dB |
+| Same at 160 km/h (f_D = 500 Hz) | linear-in-time tracking 2.7 dB; averaging and nearest hit a 5–7 % error floor |
 
 ![Uncoded QAM BER](docs/figures/ber_awgn.png)
 
@@ -49,6 +52,25 @@ follows the Rayleigh average (solid) instead of the AWGN curve (dashed): about 1
 instead of a waterfall.
 
 ![BER in TDL-C fading](docs/figures/ber_ofdm_fading.png)
+
+### Channel estimation from DM-RS (Day 5)
+
+LS at the pilots (H = Y / X), linear interpolation across subcarriers, then one of three ways to fill
+the slot in time. All receivers run on the same slots, channels and noise, so the curves differ only
+by algorithm.
+
+![BER with estimated channel](docs/figures/ber_channel_estimation.png)
+![Channel estimate NMSE](docs/figures/nmse_channel_estimation.png)
+
+- **Slow channel:** the estimate is noise-limited. Averaging the two DM-RS symbols halves the noise,
+  so it is the best option (0.65 dB from ideal CSI). The LS error at the pilots sits exactly on
+  −SNR − 3 dB.
+- **Fast channel:** the channel changes within the slot. Averaging and nearest-symbol copying cannot
+  follow it and produce error floors; linear interpolation tracks it. At high SNR even the pilots
+  stop improving, because Doppler-induced inter-carrier interference adds about −40 dB of error.
+- This noise-versus-tracking trade-off is what LMMSE (Day 6) resolves using the channel statistics.
+- For one stream, MMSE equalisation after removing its bias is identical to ZF (same SINR); the
+  difference appears with MIMO.
 
 **How the fading link is validated.** A slot holds only 3–4 independent fades (coherence bandwidth
 ~5 MHz against an 18 MHz signal), and at high SNR the errors come from rare deep fades, so the
@@ -112,6 +134,8 @@ src/nrsim/
   nr/pdsch.py        data RE mask and mapping, k first then l (38.211 §7.3.1.5-6)
   channel/tdl.py     TDL-A / TDL-C (38.901 §7.7.2): delay scaling, sum-of-sinusoids Jakes fading,
                      fractional-delay filters, time-varying convolution, ideal CSI
+  receiver/          LS channel estimation from DM-RS with frequency / time interpolation;
+                     ZF and MMSE one-tap equalisers
   ofdm.py            CP-OFDM modulation / demodulation with a unitary FFT
   metrics.py         EVM, NMSE
   theory.py          closed-form reference curves and the "gap in dB" metric
@@ -155,6 +179,7 @@ trials. 100 errors gives roughly ±20 % relative accuracy at 95 % confidence; 10
 | `test_numerology.py` | CP lengths per symbol and slot for mu = 0..4; 1 ms subframes; FFT sizes; DC subcarrier |
 | `test_dmrs.py` | Gold sequence vs. bit-level reference; c_init; DM-RS positions table; comb offsets; absolute sequence index; QPSK values and 3 dB boost; OCC orthogonality; data RE counts |
 | `test_ofdm.py` | lossless loopback; CP is the symbol tail; energy per symbol; subcarrier frequency; noise per RE; batched grids; PDSCH-over-OFDM BER vs. theory |
+| `test_receiver.py` | interpolation weights; exactness on flat and linearly varying channels; LS pilot error = N0/\|X\|²; SISO MMSE = ZF after bias removal; biased MMSE has lower MSE; receivers share one link |
 | `test_tdl.py` | tables normalised; delay scaling; in-band accuracy of the delay filters; interpolated vs. exact fading; Y = H·X; tap powers; Jakes correlation; frequency correlation; Rayleigh tail; fading link vs. expected errors |
 
 CI (GitHub Actions) runs the fast suite and a `--quick` smoke run on every push and uploads the figure.
@@ -165,7 +190,8 @@ CI (GitHub Actions) runs the fast suite and a `--quick` smoke run on every push 
 - [x] QAM mapping / soft demapping, Monte Carlo engine, AWGN validation
 - [x] OFDM numerology, resource grid, DMRS (38.211)
 - [x] TDL-A/C channels with Doppler (38.901)
-- [ ] LS / LMMSE channel estimation, ZF / MMSE equalisation, model-mismatch study
+- [x] LS channel estimation from DM-RS, ZF / MMSE equalisation
+- [ ] LMMSE channel estimation, model-mismatch study
 - [ ] LDPC BG2 encoder, layered normalised min-sum decoder, rate matching (38.212), C++ core, fixed-point study
 - [ ] 2×2 / 4×4 spatial multiplexing: MMSE and K-best / MMSE-SIC
 - [ ] PSS timing and CFO estimation

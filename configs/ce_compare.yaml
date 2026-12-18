@@ -1,0 +1,35 @@
+# Day 5: ideal CSI vs. LS channel estimation from DM-RS, on the same slots, channels and noise.
+#   nrsim run configs/ce_compare.yaml -j 0 --check
+experiment: ce_compare
+seed: 2026
+workers: 1
+output_dir: results/ce_compare
+
+stop:
+  target_errors: 3000    # bit errors of the first receiver (ideal CSI, the best one)
+  max_trials: 1500
+  min_trials: 200        # slots per point; all receivers share them
+  count: bit
+
+params:
+  mu: 1
+  n_rb: 51
+  start_symbol: 2
+  modulation: 16QAM
+  dmrs:
+    type_a_position: 2
+    additional_position: 1      # DM-RS at l = 2 and 11
+    cdm_groups_without_data: 2  # DM-RS boosted by 3 dB
+  scenarios:                    # first: slow (pilot NMSE vs. theory); last: fastest (tracking check)
+    - name: "3 km/h"
+      channel: {profile: TDL-C, delay_spread_ns: 100, max_doppler_hz: 10}
+    - name: "160 km/h"
+      channel: {profile: TDL-C, delay_spread_ns: 100, max_doppler_hz: 500}   # ~160 km/h at 3.5 GHz
+  receivers:                    # first = reference for the stop rule and the SNR penalties
+    - ideal CSI
+    - LS, linear in time
+    - LS, average in time
+    - LS, nearest in time
+  snr_db: [0, 5, 10, 15, 20, 25, 30, 35]
+  ber_target: 0.01
+  pilot_nmse_tolerance_db: 0.1

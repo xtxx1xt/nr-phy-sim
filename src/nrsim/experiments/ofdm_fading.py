@@ -1,6 +1,6 @@
 """PDSCH over CP-OFDM in a TDL fading channel, one-tap equalisation, uncoded BER.
 
-Day 4 runs it with ideal CSI (``receiver.csi: perfect``): the receiver is told the true H[k, l],
+With ideal CSI (``receiver.csi: perfect``, the Day 4 setting) the receiver is told the true H[k, l],
 equalises each resource element with x = y / H and demaps with the per-RE noise N0 / |H|^2.
 Each RE then sees flat Rayleigh fading, so the BER must follow the Rayleigh average-BER curve
 (lecture: probability of error in fading channels). Any gap is ISI (channel longer than the CP)
@@ -17,7 +17,9 @@ Validation in two parts
     statistics, including that deep-fade tail, are verified directly with 10^5 channel draws in
     the ``tdl_channel`` experiment instead.
 
-Day 5 adds ``csi: ls`` and ``csi: lmmse`` (estimated from DM-RS) to the same experiment.
+``receiver.csi: ls`` (Day 5) estimates H from the DM-RS instead; ``receiver.time_interp`` and
+``receiver.equalizer`` pick the variant. The link check only applies to ideal CSI (the expected-error
+reference assumes the receiver knows H); for estimated CSI see the ``ce_compare`` experiment.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ from .. import ofdm
 from ..channel import TDLChannel, TDLModel, awgn
 from ..modulation import bits_per_symbol, demodulate, hard_decision, modulate
 from ..nr import data_mask, extract_data, map_to_grid
+from ..receiver import EQUALIZERS, estimate_ls
 from ..results import write_csv
 from ..sim import StopRule, run_sweep
 from ..theory import _ber_qam_awgn_lin, ber_qam_awgn, ber_qam_rayleigh, ebn0_for_ber, snr_gap_db
@@ -49,13 +52,14 @@ def make_channel_model(params: dict) -> TDLModel:
     )
 
 
-def trial(params: dict, ebn0_db: float, rng: np.random.Generator) -> dict:
+def transmit_slot(params: dict, n0: float, rng: np.random.Generator) -> dict:
+    """One PDSCH slot through a fresh TDL realisation plus AWGN of variance n0 per RE.
+
+    Returns what a receiver gets (Y) and what only the simulator knows (bits, true H).
+    Shared by every experiment that runs receivers over fading, so they all see the same link.
+    """
     carrier, pdsch = make_link(params)
     model = make_channel_model(params)
-    csi = (params.get("receiver", {}) or {}).get("csi", "perfect")
-    if csi != "perfect":
-        raise ValueError(f"receiver.csi = {csi!r} is not implemented yet (Day 5)")
-
     m = bits_per_symbol(pdsch.modulation)
     slot = int(rng.integers(carrier.slots_per_frame))
     n_re = int(data_mask(carrier, pdsch).sum())
@@ -64,16 +68,42 @@ def trial(params: dict, ebn0_db: float, rng: np.random.Generator) -> dict:
 
     channel = TDLChannel(model, carrier.sample_rate, rng)        # new independent realisation
     out = channel(tx, t0=float(rng.uniform(0.0, 1.0)))
-    n0 = esn0_db_to_n0(ebn0_to_esn0_db(ebn0_db, m))
     Y = ofdm.demodulate(awgn(out.y, n0, rng), carrier, slot)
     H = channel.frequency_response(out.gains, carrier, slot)
+    return {"carrier": carrier, "pdsch": pdsch, "slot": slot, "bits": bits, "Y": Y, "H": H, "m": m}
 
-    y = extract_data(Y, carrier, pdsch)
-    h = extract_data(H, carrier, pdsch)
-    llr = demodulate(y / h, pdsch.modulation, n0 / np.abs(h) ** 2)   # ZF + per-RE noise
-    errors = int(np.count_nonzero(hard_decision(llr) != bits))
-    expected = m * float(np.sum(_ber_qam_awgn_lin(np.abs(h) ** 2 * db2lin(ebn0_db), pdsch.modulation)))
-    return {"bit_errors": errors, "bits": bits.size, "block_errors": int(errors > 0), "blocks": 1,
+
+def estimate_channel(link: dict, receiver: dict) -> np.ndarray:
+    """H used by the receiver: the true one (``csi: perfect``) or estimated from DM-RS."""
+    csi = receiver.get("csi", "perfect")
+    if csi == "perfect":
+        return link["H"]
+    if csi == "ls":
+        return estimate_ls(link["Y"], link["carrier"], link["pdsch"], link["slot"],
+                           receiver.get("time_interp", "average"))
+    raise ValueError(f"receiver.csi = {csi!r} is not implemented (perfect, ls; lmmse arrives on Day 6)")
+
+
+def detect(link: dict, H_hat: np.ndarray, n0: float, equalizer: str = "zf") -> int:
+    """Equalise the data REs with H_hat, demap, return the number of bit errors."""
+    carrier, pdsch = link["carrier"], link["pdsch"]
+    x_hat, n0_eff = EQUALIZERS[equalizer](extract_data(link["Y"], carrier, pdsch),
+                                         extract_data(H_hat, carrier, pdsch), n0)
+    llr = demodulate(x_hat, pdsch.modulation, n0_eff)
+    return int(np.count_nonzero(hard_decision(llr) != link["bits"]))
+
+
+def trial(params: dict, ebn0_db: float, rng: np.random.Generator) -> dict:
+    receiver = params.get("receiver", {}) or {}
+    m = bits_per_symbol(params["modulation"])
+    n0 = esn0_db_to_n0(ebn0_to_esn0_db(ebn0_db, m))
+    link = transmit_slot(params, n0, rng)
+    errors = detect(link, estimate_channel(link, receiver), n0, receiver.get("equalizer", "zf"))
+
+    # bit errors expected for the channels actually drawn (ideal-CSI reference, see module docstring)
+    h = extract_data(link["H"], link["carrier"], link["pdsch"])
+    expected = m * float(np.sum(_ber_qam_awgn_lin(np.abs(h) ** 2 * db2lin(ebn0_db), params["modulation"])))
+    return {"bit_errors": errors, "bits": link["bits"].size, "block_errors": int(errors > 0), "blocks": 1,
             "expected_bit_errors": expected}
 
 
