@@ -1,4 +1,4 @@
-# Day 5: ideal CSI vs. LS channel estimation from DM-RS, on the same slots, channels and noise.
+# Days 5-6: ideal CSI vs. LMMSE and LS channel estimation from DM-RS, on the same slots, channels and noise.
 #   nrsim run configs/ce_compare.yaml -j 0 --check
 experiment: ce_compare
 seed: 2026
@@ -27,9 +27,13 @@ params:
       channel: {profile: TDL-C, delay_spread_ns: 100, max_doppler_hz: 500}   # ~160 km/h at 3.5 GHz
   receivers:                    # first = reference for the stop rule and the SNR penalties
     - ideal CSI
+    - LMMSE, genie (exact TDL taps)                   # upper bound: knows every path delay
+    - LMMSE, exponential PDP (DS, f_D known)          # practical: two numbers about the channel
+    - LMMSE, worst-case prior (flat 2.3 us, 500 Hz)   # assumes only "delays within the CP, up to 160 km/h"
     - LS, linear in time
     - LS, average in time
     - LS, nearest in time
   snr_db: [0, 5, 10, 15, 20, 25, 30, 35]
   ber_target: 0.01
   pilot_nmse_tolerance_db: 0.1
+  lmmse_optimality_tolerance_db: 0.3   # statistical slack for 'genie LMMSE is the best estimator'

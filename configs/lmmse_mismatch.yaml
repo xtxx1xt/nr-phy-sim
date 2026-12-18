@@ -1,0 +1,56 @@
+# Day 6: what happens when the LMMSE estimator assumes the wrong channel statistics.
+#   nrsim run configs/lmmse_mismatch.yaml -j 0 --check
+# Each scenario has its own receivers: practical LMMSE (exponential PDP prior) variants that differ
+# only in the assumed delay spread (scenario 1) or the assumed Doppler (scenario 2), plus anchors:
+# ideal CSI, the genie LMMSE that knows the exact TDL taps (upper bound), and the best LS.
+experiment: ce_compare
+seed: 2027
+workers: 1
+output_dir: results/lmmse_mismatch
+
+stop:
+  target_errors: 3000
+  max_trials: 1500
+  min_trials: 200
+  count: bit
+
+params:
+  mu: 1
+  n_rb: 51
+  start_symbol: 2
+  modulation: 16QAM
+  dmrs:
+    type_a_position: 2
+    additional_position: 1
+    cdm_groups_without_data: 2
+  scenarios:
+    - name: "assumed delay spread (true: 100 ns)"
+      channel: {profile: TDL-C, delay_spread_ns: 100, max_doppler_hz: 10}
+      receivers:
+        - ideal CSI
+        - {name: "LMMSE genie (exact taps)", csi: lmmse, prior: "true", reference: true}
+        - {name: "exp. PDP, assumes 10 ns",   csi: lmmse, prior: {delay_spread_ns: 10,   max_doppler_hz: 10}}
+        - {name: "exp. PDP, assumes 30 ns",   csi: lmmse, prior: {delay_spread_ns: 30,   max_doppler_hz: 10}}
+        - {name: "exp. PDP, assumes 100 ns",  csi: lmmse, prior: {delay_spread_ns: 100,  max_doppler_hz: 10}}
+        - {name: "exp. PDP, assumes 300 ns",  csi: lmmse, prior: {delay_spread_ns: 300,  max_doppler_hz: 10}}
+        - {name: "exp. PDP, assumes 1000 ns", csi: lmmse, prior: {delay_spread_ns: 1000, max_doppler_hz: 10}}
+        - LS, average in time
+    - name: "assumed Doppler (true: 500 Hz)"
+      channel: {profile: TDL-C, delay_spread_ns: 100, max_doppler_hz: 500}
+      receivers:
+        - ideal CSI
+        - {name: "LMMSE genie (exact taps)", csi: lmmse, prior: "true", reference: true}
+        - {name: "exp. PDP, assumes 10 Hz",   csi: lmmse, prior: {delay_spread_ns: 100, max_doppler_hz: 10}}
+        - {name: "exp. PDP, assumes 100 Hz",  csi: lmmse, prior: {delay_spread_ns: 100, max_doppler_hz: 100}}
+        - {name: "exp. PDP, assumes 500 Hz",  csi: lmmse, prior: {delay_spread_ns: 100, max_doppler_hz: 500}}
+        - {name: "exp. PDP, assumes 1000 Hz", csi: lmmse, prior: {delay_spread_ns: 100, max_doppler_hz: 1000}}
+        - LS, linear in time
+  snr_db: [0, 5, 10, 15, 20, 25, 30, 35]
+  ber_target: 0.01
+  pilot_nmse_tolerance_db: 0.1
+  lmmse_optimality_tolerance_db: 0.3
+  figures:
+    ber: ber_lmmse_mismatch.png
+    nmse: nmse_lmmse_mismatch.png
+    ber_title: "LMMSE with wrong assumptions: uncoded BER (16QAM, ZF)"
+    nmse_title: "LMMSE with wrong assumptions: delay spread is safe to over-assume, Doppler is not"

@@ -17,8 +17,8 @@ Validation in two parts
     statistics, including that deep-fade tail, are verified directly with 10^5 channel draws in
     the ``tdl_channel`` experiment instead.
 
-``receiver.csi: ls`` (Day 5) estimates H from the DM-RS instead; ``receiver.time_interp`` and
-``receiver.equalizer`` pick the variant. The link check only applies to ideal CSI (the expected-error
+``receiver.csi: ls`` (Day 5) or ``lmmse`` (Day 6) estimates H from the DM-RS instead;
+``receiver.time_interp``, ``receiver.prior`` and ``receiver.equalizer`` pick the variant. The link check only applies to ideal CSI (the expected-error
 reference assumes the receiver knows H); for estimated CSI see the ``ce_compare`` experiment.
 """
 
@@ -32,7 +32,7 @@ from .. import ofdm
 from ..channel import TDLChannel, TDLModel, awgn
 from ..modulation import bits_per_symbol, demodulate, hard_decision, modulate
 from ..nr import data_mask, extract_data, map_to_grid
-from ..receiver import EQUALIZERS, estimate_ls
+from ..receiver import EQUALIZERS, ChannelPrior, estimate_lmmse, estimate_ls
 from ..results import write_csv
 from ..sim import StopRule, run_sweep
 from ..theory import _ber_qam_awgn_lin, ber_qam_awgn, ber_qam_rayleigh, ebn0_for_ber, snr_gap_db
@@ -70,10 +70,29 @@ def transmit_slot(params: dict, n0: float, rng: np.random.Generator) -> dict:
     out = channel(tx, t0=float(rng.uniform(0.0, 1.0)))
     Y = ofdm.demodulate(awgn(out.y, n0, rng), carrier, slot)
     H = channel.frequency_response(out.gains, carrier, slot)
-    return {"carrier": carrier, "pdsch": pdsch, "slot": slot, "bits": bits, "Y": Y, "H": H, "m": m}
+    return {"carrier": carrier, "pdsch": pdsch, "slot": slot, "bits": bits, "Y": Y, "H": H, "m": m,
+            "model": model, "filter_delay_s": channel.filter_delay / carrier.sample_rate}
 
 
-def estimate_channel(link: dict, receiver: dict) -> np.ndarray:
+def make_prior(link: dict, spec) -> ChannelPrior:
+    """The LMMSE prior: ``"true"`` (genie: the channel's exact TDL taps), ``"matched_exponential"``
+    (smooth exponential PDP with the channel's rms delay spread and Doppler), or a dict of assumptions.
+
+    Either way the known timing offset (the channel's filter delay) is included, unless the dict
+    sets ``delay_offset_ns`` itself.
+    """
+    m = link["model"]
+    if spec in (None, "true"):            # genie: exact TDL taps, delay spread and Doppler
+        return ChannelPrior(m.profile, m.delay_spread_s, m.max_doppler_hz, link["filter_delay_s"])
+    if spec == "matched_exponential":     # practical: only the rms delay spread and Doppler are known
+        return ChannelPrior("exponential", m.delay_spread_s, m.max_doppler_hz, link["filter_delay_s"])
+    offset = spec.get("delay_offset_ns")
+    return ChannelPrior(spec.get("profile", "exponential"), float(spec["delay_spread_ns"]) * 1e-9,
+                        float(spec["max_doppler_hz"]),
+                        link["filter_delay_s"] if offset is None else float(offset) * 1e-9)
+
+
+def estimate_channel(link: dict, receiver: dict, n0: float | None = None) -> np.ndarray:
     """H used by the receiver: the true one (``csi: perfect``) or estimated from DM-RS."""
     csi = receiver.get("csi", "perfect")
     if csi == "perfect":
@@ -81,7 +100,12 @@ def estimate_channel(link: dict, receiver: dict) -> np.ndarray:
     if csi == "ls":
         return estimate_ls(link["Y"], link["carrier"], link["pdsch"], link["slot"],
                            receiver.get("time_interp", "average"))
-    raise ValueError(f"receiver.csi = {csi!r} is not implemented (perfect, ls; lmmse arrives on Day 6)")
+    if csi == "lmmse":
+        if n0 is None:
+            raise ValueError("LMMSE needs the noise variance n0")
+        return estimate_lmmse(link["Y"], link["carrier"], link["pdsch"], link["slot"], n0,
+                              make_prior(link, receiver.get("prior", "true")))
+    raise ValueError(f"receiver.csi = {csi!r} is not implemented (perfect, ls, lmmse)")
 
 
 def detect(link: dict, H_hat: np.ndarray, n0: float, equalizer: str = "zf") -> int:
@@ -98,7 +122,7 @@ def trial(params: dict, ebn0_db: float, rng: np.random.Generator) -> dict:
     m = bits_per_symbol(params["modulation"])
     n0 = esn0_db_to_n0(ebn0_to_esn0_db(ebn0_db, m))
     link = transmit_slot(params, n0, rng)
-    errors = detect(link, estimate_channel(link, receiver), n0, receiver.get("equalizer", "zf"))
+    errors = detect(link, estimate_channel(link, receiver, n0), n0, receiver.get("equalizer", "zf"))
 
     # bit errors expected for the channels actually drawn (ideal-CSI reference, see module docstring)
     h = extract_data(link["H"], link["carrier"], link["pdsch"])

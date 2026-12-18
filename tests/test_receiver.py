@@ -114,12 +114,13 @@ def test_biased_mmse_has_lower_mse_than_zf():
 
 # --- links -----------------------------------------------------------------------------------
 
-def test_fading_trial_runs_with_ls_and_rejects_unknown_csi():
-    params = {"modulation": "QPSK", "receiver": {"csi": "ls", "time_interp": "linear", "equalizer": "mmse"}}
-    out = ofdm_fading.trial(params, 15.0, np.random.default_rng(5))
-    assert out["bits"] > 0 and out["bit_errors"] >= 0
+def test_fading_trial_runs_with_estimated_csi_and_rejects_unknown_csi():
+    for rx in ({"csi": "ls", "time_interp": "linear", "equalizer": "mmse"}, {"csi": "lmmse"},
+               {"csi": "lmmse", "prior": "matched_exponential"}):
+        out = ofdm_fading.trial({"modulation": "QPSK", "receiver": rx}, 15.0, np.random.default_rng(5))
+        assert out["bits"] > 0 and out["bit_errors"] >= 0
     with pytest.raises(ValueError):
-        ofdm_fading.trial({"modulation": "QPSK", "receiver": {"csi": "lmmse"}}, 15.0, np.random.default_rng(5))
+        ofdm_fading.trial({"modulation": "QPSK", "receiver": {"csi": "ml"}}, 15.0, np.random.default_rng(5))
 
 
 def test_compare_trial_shares_one_link_between_receivers():
