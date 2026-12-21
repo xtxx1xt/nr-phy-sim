@@ -50,11 +50,12 @@ class StopRule:
             raise ValueError("need 1 <= min_trials <= max_trials")
 
     def scaled(self, factor: float) -> "StopRule":
-        """A cheaper rule for quick debugging runs."""
+        """A cheaper rule for quick debugging runs: every budget, the minimum included, scaled."""
+        min_trials = max(1, int(self.min_trials * factor))
         return StopRule(
             target_errors=max(1, int(self.target_errors * factor)),
-            max_trials=max(self.min_trials, int(self.max_trials * factor)),
-            min_trials=self.min_trials,
+            max_trials=max(min_trials, int(self.max_trials * factor)),
+            min_trials=min_trials,
             count=self.count,
         )
 

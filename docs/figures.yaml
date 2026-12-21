@@ -1,0 +1,20 @@
+# Which experiment produces which figure in the README.
+#   nrsim reproduce            run every experiment with --check, refresh docs/figures/ (~10 min)
+#   nrsim reproduce --quick    fast smoke run into results/reproduce_quick/, docs/ untouched
+# Paths: configs are relative to the project root; figures map "file in the run's output" -> "file in docs/figures".
+- config: configs/awgn_ber.yaml
+  figures: {ber_awgn.png: ber_awgn.png}
+- config: configs/ofdm_awgn.yaml
+  figures: {ber_ofdm_awgn.png: ber_ofdm_awgn.png, resource_grid.png: resource_grid.png}
+- config: configs/tdl_channel.yaml
+  figures:
+    pdp.png: tdl_pdp.png
+    time_correlation.png: tdl_time_correlation.png
+    frequency_correlation.png: tdl_frequency_correlation.png
+    channel_time_frequency.png: tdl_channel_time_frequency.png
+- config: configs/ofdm_fading.yaml
+  figures: {ber_ofdm_fading.png: ber_ofdm_fading.png}
+- config: configs/ce_compare.yaml
+  figures: {ber_channel_estimation.png: ber_channel_estimation.png, nmse_channel_estimation.png: nmse_channel_estimation.png}
+- config: configs/lmmse_mismatch.yaml
+  figures: {ber_lmmse_mismatch.png: ber_lmmse_mismatch.png, nmse_lmmse_mismatch.png: nmse_lmmse_mismatch.png}

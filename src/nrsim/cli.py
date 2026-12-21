@@ -5,6 +5,8 @@
     nrsim run configs/awgn_ber.yaml -j 0            # all CPU cores
     nrsim run configs/awgn_ber.yaml --set seed=3 --set stop.target_errors=300
     nrsim list                                      # available experiments
+    nrsim reproduce                                 # every README experiment + figures (~10 min)
+    nrsim reproduce --quick                         # the same as a fast smoke test
 """
 
 from __future__ import annotations
@@ -47,6 +49,14 @@ def _cmd_run(args) -> int:
     return 0
 
 
+def _cmd_reproduce(args) -> int:
+    from .reproduce import reproduce
+
+    out = reproduce(args.manifest, quick=args.quick, workers=args.workers, only=args.only or None,
+                    out_root=args.out)
+    return 1 if out["failed"] else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="nrsim", description="5G NR link-level simulator")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -61,6 +71,14 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--check", action="store_true",
                      help="exit with status 1 if the experiment's acceptance check fails")
     run.set_defaults(func=_cmd_run)
+
+    rep = sub.add_parser("reproduce", help="re-run every README experiment and refresh docs/figures")
+    rep.add_argument("--manifest", default="docs/figures.yaml")
+    rep.add_argument("--quick", action="store_true", help="fast smoke run; leaves docs/ untouched")
+    rep.add_argument("-j", "--workers", type=int, default=0, help="processes; 0 = all cores (default)")
+    rep.add_argument("--only", nargs="*", help="config names to run, e.g. awgn_ber ce_compare")
+    rep.add_argument("--out", default=None, help="output root (default results/reproduce[_quick])")
+    rep.set_defaults(func=_cmd_reproduce)
 
     lst = sub.add_parser("list", help="list experiments")
     lst.set_defaults(func=lambda a: print("\n".join(sorted(EXPERIMENTS))) or 0)

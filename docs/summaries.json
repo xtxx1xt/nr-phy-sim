@@ -1,0 +1,140 @@
+{
+  "awgn_ber": {
+    "checked_points": 34,
+    "worst_gap_db": 0.054,
+    "worst_point": "64QAM @ 16 dB",
+    "tolerance_db": 0.2,
+    "passed": true,
+    "elapsed_s": 16.1
+  },
+  "ofdm_awgn": {
+    "checked_points": 33,
+    "worst_gap_db": -0.06,
+    "worst_point": "64QAM @ 18 dB",
+    "tolerance_db": 0.2,
+    "passed": true,
+    "elapsed_s": 9.3
+  },
+  "tdl_channel": {
+    "table_rms_delay_spread": {
+      "TDL-A": 1.00006,
+      "TDL-C": 1.0
+    },
+    "time_corr_max_error": 0.0174,
+    "freq_corr_max_error": 0.0122,
+    "rayleigh_tail_max_z": 2.03,
+    "static_exactness_db": -274.0,
+    "tolerance": 0.05,
+    "passed": true,
+    "elapsed_s": 11.3
+  },
+  "ofdm_fading": {
+    "link_checked_points": 27,
+    "link_worst_gap_db": -0.078,
+    "link_worst_point": "QPSK @ 30 dB",
+    "link_tolerance_db": 0.25,
+    "link_passed": true,
+    "ensemble_checked_points": 27,
+    "ensemble_worst_gap_db": 0.714,
+    "ensemble_worst_point": "QPSK @ 25 dB",
+    "channel_span_samples": 42,
+    "passed": true,
+    "elapsed_s": 162.5
+  },
+  "ce_compare": {
+    "pilot_nmse_worst_error_db": 0.027,
+    "pilot_nmse_tolerance_db": 0.1,
+    "pilot_nmse_checked_scenario": "3 km/h",
+    "ideal_csi_never_beaten": true,
+    "lmmse_genie_is_best_estimator": true,
+    "lmmse_worst_margin_db": 0.02,
+    "snr_penalty_db_at_ber_0.01_vs_ideal": {
+      "3 km/h": {
+        "LMMSE, genie (exact TDL taps)": 0.06,
+        "LMMSE, exponential PDP (DS, f_D known)": 0.09,
+        "LMMSE, worst-case prior (flat 2.3 us, 500 Hz)": 0.3,
+        "LS, linear in time": 0.93,
+        "LS, average in time": 0.65,
+        "LS, nearest in time": 1.17
+      },
+      "160 km/h": {
+        "LMMSE, genie (exact TDL taps)": 1.35,
+        "LMMSE, exponential PDP (DS, f_D known)": 1.39,
+        "LMMSE, worst-case prior (flat 2.3 us, 500 Hz)": 1.54,
+        "LS, linear in time": 2.68,
+        "LS, average in time": null,
+        "LS, nearest in time": null
+      }
+    },
+    "nmse_db_above_genie_lmmse_at_highest_snr": {
+      "3 km/h": {
+        "LMMSE, genie (exact TDL taps)": 0.0,
+        "LMMSE, exponential PDP (DS, f_D known)": 2.32,
+        "LMMSE, worst-case prior (flat 2.3 us, 500 Hz)": 26.16,
+        "LS, linear in time": 12.14,
+        "LS, average in time": 11.97,
+        "LS, nearest in time": 13.63
+      },
+      "160 km/h": {
+        "LMMSE, genie (exact TDL taps)": 0.0,
+        "LMMSE, exponential PDP (DS, f_D known)": 0.02,
+        "LMMSE, worst-case prior (flat 2.3 us, 500 Hz)": 0.08,
+        "LS, linear in time": 4.19,
+        "LS, average in time": 17.01,
+        "LS, nearest in time": 14.64
+      }
+    },
+    "linear_beats_average_at_high_doppler": true,
+    "passed": true,
+    "elapsed_s": 40.9
+  },
+  "lmmse_mismatch": {
+    "pilot_nmse_worst_error_db": 0.013,
+    "pilot_nmse_tolerance_db": 0.1,
+    "pilot_nmse_checked_scenario": "assumed delay spread (true: 100 ns)",
+    "ideal_csi_never_beaten": true,
+    "lmmse_genie_is_best_estimator": true,
+    "lmmse_worst_margin_db": 0.03,
+    "snr_penalty_db_at_ber_0.01_vs_ideal": {
+      "assumed delay spread (true: 100 ns)": {
+        "LMMSE genie (exact taps)": 0.07,
+        "exp. PDP, assumes 10 ns": null,
+        "exp. PDP, assumes 30 ns": null,
+        "exp. PDP, assumes 100 ns": 0.09,
+        "exp. PDP, assumes 300 ns": 0.2,
+        "exp. PDP, assumes 1000 ns": 0.51,
+        "LS, average in time": 0.74
+      },
+      "assumed Doppler (true: 500 Hz)": {
+        "LMMSE genie (exact taps)": 1.49,
+        "exp. PDP, assumes 10 Hz": 8.06,
+        "exp. PDP, assumes 100 Hz": 1.64,
+        "exp. PDP, assumes 500 Hz": 1.51,
+        "exp. PDP, assumes 1000 Hz": 3.11,
+        "LS, linear in time": 2.53
+      }
+    },
+    "nmse_db_above_genie_lmmse_at_highest_snr": {
+      "assumed delay spread (true: 100 ns)": {
+        "LMMSE genie (exact taps)": 0.0,
+        "exp. PDP, assumes 10 ns": 39.52,
+        "exp. PDP, assumes 30 ns": 34.6,
+        "exp. PDP, assumes 100 ns": 2.26,
+        "exp. PDP, assumes 300 ns": 6.02,
+        "exp. PDP, assumes 1000 ns": 10.25,
+        "LS, average in time": 11.97
+      },
+      "assumed Doppler (true: 500 Hz)": {
+        "LMMSE genie (exact taps)": 0.0,
+        "exp. PDP, assumes 10 Hz": 5.42,
+        "exp. PDP, assumes 100 Hz": 4.1,
+        "exp. PDP, assumes 500 Hz": 0.03,
+        "exp. PDP, assumes 1000 Hz": 11.81,
+        "LS, linear in time": 4.56
+      }
+    },
+    "linear_beats_average_at_high_doppler": true,
+    "passed": true,
+    "elapsed_s": 48.1
+  }
+}
