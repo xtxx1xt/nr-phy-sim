@@ -6,13 +6,13 @@ against closed-form theory, an independent reference implementation, or its own 
 and all of it is reproducible with one command.
 
 ```
-TX:  bits → [LDPC]* → QAM (38.211 §5.1) → resource grid + DM-RS (§7.4.1.1) → CP-OFDM (§5.3.1)
-                                                                                   ↓
-                                                         TDL-A / TDL-C fading, Jakes Doppler (38.901 §7.7.2)
-                                                                                   ↓  + AWGN
-RX:  bits ← [LDPC]* ← soft LLR demapper ← ZF / MMSE ← LS / LMMSE channel estimation ← OFDM demodulation
+TX:  bits → LDPC BG2 + rate matching (38.212)* → QAM (38.211 §5.1) → resource grid + DM-RS (§7.4.1.1) → CP-OFDM (§5.3.1)
+                                                                                                         ↓
+                                                               TDL-A / TDL-C fading, Jakes Doppler (38.901 §7.7.2)
+                                                                                                         ↓  + AWGN
+RX:  bits ← layered LDPC decoder ← rate recovery* ← soft LLR demapper ← ZF / MMSE ← LS / LMMSE estimation ← OFDM demod.
 
-* not yet implemented; see the roadmap
+* validated over AWGN so far; the coded link through OFDM and fading is next on the roadmap
 ```
 
 ## Key results
@@ -35,6 +35,11 @@ RX:  bits ← [LDPC]* ← soft LLR demapper ← ZF / MMSE ← LS / LMMSE channel
 | LMMSE whose prior is the true covariance: measured vs. predicted MSE | within 8 % at 0, 15, 30 dB |
 | Practical LMMSE (exponential PDP, DS and f_D known) vs. ideal CSI, 16QAM, BER 10⁻² | **0.09 dB** at 3 km/h, 1.4 dB at 160 km/h |
 | Best LS vs. ideal CSI, same conditions | 0.65 dB at 3 km/h, 2.7 dB at 160 km/h |
+| LDPC BG2 encoder, all 51 lifting sizes | H·c = 0; equal to an independent GF(2) solve of H |
+| Rate matching vs. the 38.212 §5.4.2 procedure, rv 0–3, Q_m 1–8, with repetition | bit-exact |
+| BP check node vs. the exact a-posteriori LLR of a parity check (enumeration) | within 10⁻⁹ |
+| Layered BP, K' = 1024, R = 1/3, 1/2, 2/3, QPSK: gap to the finite-blocklength limit at BLER 10⁻² | **0.57–0.62 dB** |
+| Offset min-sum (β = 0.5) vs. BP, same code words | 0.07–0.25 dB (plain min-sum: 1.0 dB at R = 1/2) |
 
 ## 1. Modulation and the AWGN baseline
 
@@ -127,11 +132,53 @@ All receivers run on the same slots, channels and noise, so the curves differ on
   shrink the estimate between them (3.1 dB lost). With two DM-RS symbols per slot, Doppler has to be
   estimated, not guessed generously.
 
+## 5. Channel coding: 5G NR LDPC
+
+**Code.** Base graph 2 (38.212 Table 5.3.2-3, 42 × 52, 197 shifts per set) lifted by Z_c from
+Table 5.3.2-1, selected per §5.2.2 (K_b = 6/8/9/10 from K', smallest Z_c with K_b·Z_c ≥ K'). The
+encoder uses the dual-diagonal core: summing base rows 0–3 cancels the core columns and leaves one
+circulant for the first parity block, the other three follow row by row, and each extension row
+defines one more parity block. Filler bits are zeros the decoder knows; the first 2 Z_c systematic
+bits are punctured.
+
+**Rate matching (§5.4.2).** Circular buffer from k0(rv) (13, 25, 43 · N_cb/(50 Z_c) Z_c for rv 1–3),
+skipping filler bits, repeating when E exceeds the buffer, then the row-column bit interleaver that
+puts systematic bits on the stronger QAM label bits. Rate recovery adds LLRs back where they came
+from, so repetitions and HARQ retransmissions combine automatically.
+
+**Decoding.** Layered (one base row = Z_c checks in parallel), with sum-product (exact), normalised,
+offset or plain min-sum check nodes, and per-code-word early termination on the syndrome.
+
+**The reference.** No code of k information bits in n binary uses can beat the normal approximation
+of Polyanskiy, Poor and Verdú (2010) by more than its small approximation error. Gray QPSK is two
+independent BI-AWGN uses per symbol, so it applies exactly with n = E coded bits.
+
+![LDPC BLER vs. the finite-blocklength limit](docs/figures/bler_ldpc_awgn.png)
+![LDPC decoders compared](docs/figures/bler_ldpc_decoders.png)
+
+- **BP is 0.57–0.62 dB from the best possible code** of the same length and rate at BLER 10⁻², for
+  R = 1/3, 1/2 and 2/3 (K' = 1024, Z_c = 104, 20 layered iterations). The NR code does not get closer
+  at low rate: the gap is flat across rates.
+- **Plain min-sum loses 1.0 dB**: its messages are over-confident. Normalising (α = 0.75) or
+  offsetting (β = 0.5) recovers most of it. Offset min-sum is the better hardware choice here:
+  0.25 / 0.14 / 0.07 dB from BP at R = 1/3 / 1/2 / 2/3. Pure numpy, the decoder runs a few hundred
+  code words per second per core; the C++ core on the roadmap is for speed, not accuracy.
+- **One normalisation factor does not fit all rates**: α = 0.75 costs 0.10 dB at R = 2/3 but 0.48 dB
+  at R = 1/3. A likely reason: low rates transmit far more of BG2's extension columns, so many more
+  degree-3 to -6 checks take part, and min-sum over-estimates those less than the degree-8 and -10
+  core checks that α = 0.75 suits. A per-row α would test this; the offset form already avoids it.
+- **Min-sum also needs more iterations** (right panel): at 1.25 dB, BP averages 9.1 iterations,
+  offset min-sum 11.4, normalised 12.7, plain min-sum 19.7 of 20. With early termination,
+  high-SNR words take 4–5.
+- **Undetected errors exist**: a handful of words (14 in 8.6 × 10⁵ decodings, all in or near the waterfall)
+  converged to a *different valid code word*, so the syndrome check passed. That is what the CRC
+  attached before encoding (38.212 §5.1) is for; it comes with code block segmentation.
+
 ## Reproducing everything
 
 ```bash
-nrsim reproduce            # every experiment above with its acceptance check; refreshes docs/figures (~10 min)
-nrsim reproduce --quick    # smoke run of the same, into results/reproduce_quick/ (~1 min)
+nrsim reproduce            # every experiment above with its acceptance check; refreshes docs/figures (~15 min)
+nrsim reproduce --quick    # smoke run of the same, into results/reproduce_quick/ (~2 min)
 ```
 
 `docs/figures.yaml` maps each figure to the experiment that makes it; `docs/summaries.json` holds the
@@ -179,7 +226,10 @@ src/nrsim/
                      fractional-delay filters, time-varying convolution, ideal CSI
   receiver/          LS (frequency / time interpolation) and LMMSE (frequency then time;
                      exponential / flat / genie priors) channel estimation; ZF and MMSE equalisers
-  theory.py          AWGN and Rayleigh BER of Gray QAM; the "gap in dB" metric
+  coding/            38.212 LDPC: BG2 table and lifting sizes, parameter selection, encoder, layered
+                     decoder (BP / normalised / offset / plain min-sum); rate matching and recovery
+  theory.py          AWGN and Rayleigh BER of Gray QAM; the "gap in dB" metric; BI-AWGN capacity,
+                     dispersion and the finite-blocklength normal approximation
   metrics.py         EVM, NMSE
   sim/runner.py      Monte Carlo engine: error-count stopping, multiprocessing, seeded per point
   experiments/       one module per experiment: trial function + run() + figures + acceptance check
@@ -213,7 +263,7 @@ tests/               unit tests per block, regression tests against theory, end-
 | Suite | What it checks |
 |---|---|
 | `test_modulation.py` | every label against the 38.211 formulas; Gray property; unit energy; per-axis demapper equals a brute-force 2-D demapper (max-log and log-MAP); closed-form QPSK LLR |
-| `test_theory.py` | BER formula against textbook QPSK and 16QAM expressions; Rayleigh integral against the QPSK closed form; inverse and gap sign |
+| `test_theory.py` | BER formula against textbook QPSK and 16QAM expressions; Rayleigh integral against the QPSK closed form; inverse and gap sign; BI-AWGN capacity at the 0.187 dB rate-1/2 limit; dispersion vs. direct integration; normal approximation monotone and approaching capacity |
 | `test_runner.py` | stopping rules, unbiased estimate, determinism across worker counts, config overrides |
 | `test_awgn_regression.py` | simulated BER within 0.2 dB of theory for all modulations and both demappers |
 | `test_numerology.py` | CP lengths per symbol and slot for mu = 0..4; 1 ms subframes; FFT sizes; DC subcarrier |
@@ -222,10 +272,12 @@ tests/               unit tests per block, regression tests against theory, end-
 | `test_tdl.py` | tables normalised; delay scaling; in-band accuracy of the delay filters; interpolated vs. exact fading; Y = H·X; tap powers; Jakes correlation; frequency correlation; Rayleigh tail; fading link vs. expected errors |
 | `test_receiver.py` | interpolation weights; exactness on flat and linearly varying channels; LS pilot error = N0/\|X\|²; SISO MMSE = ZF after bias removal; biased MMSE has lower MSE; receivers share one link |
 | `test_lmmse.py` | valid correlations; closed forms; measured MSE = predicted MSE when the prior is true; time-filter limits; prior construction; genie < practical < LS on the link |
+| `test_ldpc.py` | lifting sets; BG2 table structure (dual-diagonal core, identity extension, shift ranges); K_b / Z_c selection; H from the lifting definition; H·c = 0 for all 51 lifting sizes; encoder = independent GF(2) solve; linearity; BP check node = exact parity-check APP; min-sum variants vs. their definition; decoding through puncturing and filler; per-word early stop; BP better than min-sum |
+| `test_rate_matching.py` | k0 table; bit selection and interleaving equal the spec's loops for rv 0–3, Q_m 1–8, short / full / repeated E; punctured and filler bits never sent; rate recovery is the transpose; repetition and HARQ combining add LLRs |
 | `test_reproduce.py` | every config and README figure is in the manifest; reproduce runs end to end |
 
 `pytest -m "not slow"` runs in about 20 s and is what CI runs on every push. `pytest` adds the full
-sweeps with their acceptance checks (several minutes; the fading sweep dominates).
+sweeps with their acceptance checks (10–20 minutes; the LDPC sweep dominates).
 
 ## Roadmap
 
@@ -233,7 +285,9 @@ sweeps with their acceptance checks (several minutes; the fading sweep dominates
 - [x] OFDM numerology, resource grid, PDSCH DM-RS (38.211)
 - [x] TDL-A / TDL-C fading with Jakes Doppler (38.901)
 - [x] LS and LMMSE channel estimation from DM-RS, ZF / MMSE equalisation, model-mismatch study
-- [ ] LDPC BG2 encoder, layered normalised min-sum decoder, rate matching (38.212), C++ core, fixed-point study
+- [x] LDPC BG2 encoder, layered BP / min-sum decoders, rate matching (38.212), finite-blocklength validation
+- [ ] CRC and code block segmentation (38.212 §5.1–5.2), coded PDSCH through OFDM and fading, HARQ
+- [ ] LDPC C++ core and fixed-point study
 - [ ] 2×2 / 4×4 spatial multiplexing: MMSE and K-best / MMSE-SIC
 - [ ] PSS timing and CFO estimation
 - [ ] Memory-polynomial DPD (EVM / ACLR)

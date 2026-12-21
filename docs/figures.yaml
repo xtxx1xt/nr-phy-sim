@@ -18,3 +18,5 @@
   figures: {ber_channel_estimation.png: ber_channel_estimation.png, nmse_channel_estimation.png: nmse_channel_estimation.png}
 - config: configs/lmmse_mismatch.yaml
   figures: {ber_lmmse_mismatch.png: ber_lmmse_mismatch.png, nmse_lmmse_mismatch.png: nmse_lmmse_mismatch.png}
+- config: configs/ldpc_awgn.yaml
+  figures: {bler_ldpc_awgn.png: bler_ldpc_awgn.png, bler_ldpc_decoders.png: bler_ldpc_decoders.png}

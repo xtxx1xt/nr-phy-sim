@@ -1,0 +1,44 @@
+# Day 8: 5G NR LDPC (base graph 2) + rate matching, QPSK over AWGN, vs. the finite-blocklength limit.
+#   nrsim run configs/ldpc_awgn.yaml -j 0 --check      full run (a few minutes on a laptop)
+#   nrsim run configs/ldpc_awgn.yaml --quick           debugging run
+experiment: ldpc_awgn
+seed: 2026
+workers: 1
+output_dir: results/ldpc_awgn
+
+stop:
+  target_errors: 200     # block errors of the first decoder (BP); ~+/-14% relative accuracy
+  max_trials: 200        # x 100 code words: BLER down to ~1e-4 is measured, deeper points are capped
+  min_trials: 5
+
+params:
+  modulation: QPSK
+  codewords_per_trial: 100
+  max_iter: 20           # layered iterations (about 40 flooding iterations)
+  bler_target: 0.01
+  min_errors_for_check: 20
+  na_gap_min_db: 0.0     # BP may not beat the best-code approximation...
+  na_gap_max_db: 1.0     # ...and should be within 1 dB of it
+  decoder_figure_code: "K'=1024, R=1/2"
+  decoders:              # all run on the same code words; the first is the reference
+    - BP (sum-product)
+    - {name: "offset min-sum, β = 0.5", max_loss_db: 0.3}
+    - normalised min-sum, α = 0.75                       # reported, not checked (see README)
+  codes:                 # K' information bits, E transmitted bits: R = K'/E. K'=1024 -> Z_c = 104
+    - name: "K'=1024, R=1/3"
+      k_info: 1024
+      e: 3072
+      ebn0_db: [-0.25, 0.0, 0.25, 0.5, 0.75, 1.0, 1.25]
+    - name: "K'=1024, R=1/2"
+      k_info: 1024
+      e: 2048
+      ebn0_db: [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5]
+      decoders:          # this code also shows plain min-sum
+        - BP (sum-product)
+        - {name: "offset min-sum, β = 0.5", max_loss_db: 0.3}
+        - normalised min-sum, α = 0.75
+        - min-sum
+    - name: "K'=1024, R=2/3"
+      k_info: 1024
+      e: 1536
+      ebn0_db: [1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 2.75]
