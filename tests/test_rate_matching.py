@@ -3,19 +3,20 @@
 import numpy as np
 import pytest
 
-from nrsim.coding import encode, k0, ldpc_code, rate_match, rate_recover
+from nrsim.coding import encode, k0, ldpc_code, limited_buffer_size, rate_match, rate_recover
 from nrsim.coding.ldpc import KNOWN_LLR
 
 NULL = -1
 
 
-def _spec_rate_match(code, cw, e, rv, qm):
-    """38.212 5.4.2.1 and 5.4.2.2 written as the spec's loops (one code block, N_cb = N)."""
-    z, n_cb = code.zc, code.n
+def _spec_rate_match(code, cw, e, rv, qm, n_cb=None):
+    """38.212 5.4.2.1 and 5.4.2.2 written as the spec's loops (one code block)."""
+    z = code.zc
+    n_cb = code.n if n_cb is None else n_cb
+    num, den = {1: ((0, 17, 33, 56), 66), 2: ((0, 13, 25, 43), 50)}[code.bg]
     d = cw[2 * z:].astype(int)                                     # d_k = c_{k + 2 Z_c}
     d[code.k_info - 2 * z:code.k - 2 * z] = NULL                   # filler bits are <NULL>
-    start = {0: 0, 1: (13 * n_cb // (50 * z)) * z, 2: (25 * n_cb // (50 * z)) * z,
-             3: (43 * n_cb // (50 * z)) * z}[rv]
+    start = (num[rv] * n_cb // (den * z)) * z
     out, k, j = [], 0, 0
     while k < e:
         if d[(start + j) % n_cb] != NULL:
@@ -35,6 +36,30 @@ def test_k0_table_5_4_2_1_2():
     assert k0(code, 2, n_cb=1000) == (25 * 1000 // (50 * 104)) * 104   # the formula with a limited buffer
     with pytest.raises(ValueError):
         k0(code, 4)
+
+
+def test_k0_for_bg1_and_limited_buffer_size():
+    code = ldpc_code(8448, bg=1)                      # Z_c = 384, N = 66 Z_c = 25344
+    assert [k0(code, rv) for rv in range(4)] == [0, 17 * 384, 33 * 384, 56 * 384]
+    assert limited_buffer_size(code, 10**6) == code.n                       # large carrier: no limit
+    assert limited_buffer_size(code, 42016, n_blocks=5) == 3 * 42016 // 10  # floor(TBS / (C 2/3))
+    assert k0(code, 3, n_cb=12604) == (56 * 12604 // (66 * 384)) * 384
+
+
+@pytest.mark.parametrize("bg, k_info", [(1, 700), (1, 5000), (2, 1000)])
+@pytest.mark.parametrize("rv", [0, 1, 2, 3])
+def test_bg1_and_limited_buffer_follow_the_spec_procedure(bg, k_info, rv):
+    code = ldpc_code(k_info, bg=bg)
+    cw = encode(code, np.random.default_rng(rv).integers(0, 2, k_info))
+    for n_cb in (None, code.n * 3 // 5 + 1):
+        for e in (400, 4 * (code.n // 4), 4 * (code.n // 3)):
+            assert np.array_equal(rate_match(code, cw, e, rv, 4, n_cb), _spec_rate_match(code, cw, e, rv, 4, n_cb))
+    llr = np.ones((1, 4 * code.n))
+    out = rate_recover(code, llr, rv, 4, n_cb=code.n // 2)
+    beyond = out[0, 2 * code.zc + code.n // 2:]
+    assert not beyond[beyond != KNOWN_LLR].any()          # nothing is received outside the buffer
+    with pytest.raises(ValueError):
+        rate_match(code, cw, 400, rv, 4, code.n + 1)
 
 
 @pytest.mark.parametrize("k_info", [100, 1024, 2000])

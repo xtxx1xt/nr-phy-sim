@@ -1,4 +1,4 @@
-"""LDPC base graph 2, encoder and layered decoder (38.212 Section 5.3.2)."""
+"""LDPC base graphs, encoder and layered decoder (38.212 Section 5.3.2)."""
 
 import itertools
 
@@ -7,7 +7,7 @@ import pytest
 
 from nrsim.coding import check_node, decode, encode, ldpc_code, parity_check_matrix, syndrome
 from nrsim.coding.ldpc import KNOWN_LLR, lifting_sizes, select_kb, set_index
-from nrsim.coding.ldpc_tables import BG2, LIFTING_SETS
+from nrsim.coding.ldpc_tables import BG1, BG2, LIFTING_SETS
 
 ALL_Z = [int(z) for z in lifting_sizes()]
 SMALLEST_Z_PER_SET = [s[0] for s in LIFTING_SETS]
@@ -26,13 +26,14 @@ def test_lifting_sets_are_table_5_3_2_1():
         set_index(100)
 
 
-def test_bg2_table_shape_and_value_range():
-    assert len(BG2) == 197
-    assert len({(i, j) for i, j, _ in BG2}) == 197                       # no duplicate entry
-    assert {i for i, _, _ in BG2} == set(range(42))
-    assert {j for _, j, _ in BG2} == set(range(52))
+@pytest.mark.parametrize("table, entries, rows, cols", [(BG1, 316, 46, 68), (BG2, 197, 42, 52)])
+def test_table_shape_and_value_range(table, entries, rows, cols):
+    assert len(table) == entries
+    assert len({(i, j) for i, j, _ in table}) == entries                 # no duplicate entry
+    assert {i for i, _, _ in table} == set(range(rows))
+    assert {j for _, j, _ in table} == set(range(cols))
     for i_ls, sizes in enumerate(LIFTING_SETS):                          # V_ij < largest Z of the set
-        assert all(0 <= v[i_ls] < max(sizes) for _, _, v in BG2)
+        assert all(0 <= v[i_ls] < max(sizes) for _, _, v in table)
 
 
 def test_bg2_dual_diagonal_core_and_identity_extension():
@@ -51,6 +52,27 @@ def test_bg2_dual_diagonal_core_and_identity_extension():
     assert not [1 for i, j, _ in BG2 if i < 4 and j >= 14]
 
 
+def test_bg1_dual_diagonal_core_and_identity_extension():
+    entry = {(i, j): v for i, j, v in BG1}
+    core = {(i, j) for i, j, _ in BG1 if i < 4 and 23 <= j <= 25}
+    assert core == {(0, 23), (1, 23), (1, 24), (2, 24), (2, 25), (3, 25)}
+    assert all(entry[ij] == (0,) * 8 for ij in core)
+    # column 22: rows 0, 1, 3 with rows 0 and 3 equal, so the sum of rows 0-3 leaves row 1's block
+    assert sorted(i for i, j, _ in BG1 if j == 22 and i < 4) == [0, 1, 3]
+    assert entry[(0, 22)] == entry[(3, 22)] == (1, 1, 1, 1, 1, 1, 0, 1)
+    assert entry[(1, 22)] == (0, 0, 0, 0, 0, 0, 105, 0)
+    for i in range(4, 46):
+        assert [j for r, j, _ in BG1 if r == i and j >= 26] == [22 + i] and entry[(i, 22 + i)] == (0,) * 8
+    assert not [1 for i, j, _ in BG1 if i < 4 and j >= 26]
+
+
+def test_bg1_parameter_selection():
+    for k_info, zc in ((8448, 384), (8216, 384), (7744, 352), (7745, 384), (300, 14), (44, 2)):
+        code = ldpc_code(k_info, bg=1)
+        assert (code.kb, code.zc) == (22, zc)
+        assert (code.k, code.n, code.n_full, code.n_checks) == (22 * zc, 66 * zc, 68 * zc, 46 * zc)
+
+
 @pytest.mark.parametrize("k_info, kb, zc", [
     (40, 6, 7), (192, 6, 32), (193, 8, 26), (560, 8, 72), (561, 9, 64), (640, 9, 72),
     (641, 10, 72), (1024, 10, 104), (3840, 10, 384),
@@ -64,9 +86,13 @@ def test_parameter_selection(k_info, kb, zc):
     assert code.n_filler == 10 * zc - k_info
 
 
-def test_segmentation_is_refused():
+def test_blocks_above_k_cb_are_refused():
     with pytest.raises(ValueError):
         ldpc_code(3841)
+    with pytest.raises(ValueError):
+        ldpc_code(8449, bg=1)
+    with pytest.raises(ValueError):
+        ldpc_code(100, bg=3)
     with pytest.raises(ValueError):
         ldpc_code(100, zc=8)            # 10 Z < K'
 
@@ -85,14 +111,15 @@ def test_parity_check_matrix_follows_the_lifting_definition():
 # ----------------------------------------------------------------------------------- encoder
 
 
+@pytest.mark.parametrize("bg, cols", [(1, 68), (2, 52)])
 @pytest.mark.parametrize("zc", ALL_Z)
-def test_every_lifting_size_gives_valid_code_words(zc):
+def test_every_lifting_size_gives_valid_code_words(zc, bg, cols):
     rng = np.random.default_rng(zc)
-    k_info = max(1, 10 * zc - 3)                   # a few filler bits
-    code = ldpc_code(k_info, zc=zc)
+    k_info = (22 if bg == 1 else 10) * zc - 3      # a few filler bits
+    code = ldpc_code(k_info, zc=zc, bg=bg)
     info = rng.integers(0, 2, (3, k_info))
     cw = encode(code, info)
-    assert cw.shape == (3, 52 * zc)
+    assert cw.shape == (3, cols * zc)
     assert np.array_equal(cw[:, :k_info], info)                    # systematic
     assert not cw[:, code.filler_slice].any()                      # filler bits are zeros
     assert not (parity_check_matrix(code) @ cw.T.astype(int) % 2).any()
@@ -113,10 +140,11 @@ def _gf2_solve(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return b
 
 
+@pytest.mark.parametrize("bg", [1, 2])
 @pytest.mark.parametrize("zc", SMALLEST_Z_PER_SET + [16, 24])
-def test_encoder_matches_generic_gf2_solution(zc):
+def test_encoder_matches_generic_gf2_solution(zc, bg):
     """An independent encoder: solve H_parity p = H_sys s directly from H, no structure used."""
-    code = ldpc_code(10 * zc - 1, zc=zc)
+    code = ldpc_code((22 if bg == 1 else 10) * zc - 1, zc=zc, bg=bg)
     h = parity_check_matrix(code).toarray().astype(np.uint8)
     rng = np.random.default_rng(1)
     info = rng.integers(0, 2, code.k_info).astype(np.uint8)
@@ -190,8 +218,9 @@ def _llr_from_codeword(code, cw, amplitude=8.0):
 
 
 @pytest.mark.parametrize("algorithm", ["bp", "nms", "oms", "ms"])
-def test_noiseless_word_decodes_in_one_iteration_despite_puncturing(algorithm):
-    code = ldpc_code(300)
+@pytest.mark.parametrize("bg", [1, 2])
+def test_noiseless_word_decodes_in_one_iteration_despite_puncturing(algorithm, bg):
+    code = ldpc_code(300, bg=bg)
     rng = np.random.default_rng(3)
     info = rng.integers(0, 2, (4, 300))
     res = decode(code, _llr_from_codeword(code, encode(code, info)), algorithm=algorithm)

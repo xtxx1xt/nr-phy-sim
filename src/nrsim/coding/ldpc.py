@@ -1,30 +1,41 @@
-"""5G NR LDPC base graph 2: lifting, encoding and layered decoding (3GPP TS 38.212 Section 5.3.2).
+"""5G NR LDPC codes: lifting, encoding and layered decoding (3GPP TS 38.212 Section 5.3.2).
 
 Code construction
 -----------------
-Base graph 2 is a 42 x 52 matrix. For a lifting size Z_c from set i_LS (Table 5.3.2-1) every
-non-zero entry becomes the Z_c x Z_c identity cyclically shifted to the right by
-P_ij = V_ij mod Z_c, every zero entry a Z_c x Z_c zero block, giving H of size 42 Z_c x 52 Z_c.
-Row k of a block shifted by P has its 1 in column (k + P) mod Z_c, so check (i, k) involves
-variable (j, (k + P_ij) mod Z_c).
+A base graph is a small matrix; for a lifting size Z_c from set i_LS (Table 5.3.2-1) every non-zero
+entry becomes the Z_c x Z_c identity cyclically shifted to the right by P_ij = V_ij mod Z_c, every
+zero entry a Z_c x Z_c zero block. Row k of a block shifted by P has its 1 in column (k + P) mod Z_c,
+so check (i, k) involves variable (j, (k + P_ij) mod Z_c).
 
-Columns 0-9 carry the K = 10 Z_c systematic bits c (for BG2, K = 10 Z_c whatever K_b is), the
-K' information bits first and K - K' filler bits (zeros, known to the receiver) after them.
-Columns 10-13 are the dual-diagonal core parity, columns 14-51 the extension parity (one identity
-per row 4..41). The encoder (Section 5.3.2) finds the parity w such that H [c; w] = 0:
+                                      base graph 1            base graph 2
+    rows x columns                    46 x 68                 42 x 52
+    systematic columns (K / Z_c)      22                      10
+    core parity columns               22-25                   10-13
+    extension parity columns          26-67                   14-51
+    coded bits N = (columns - 2) Z_c  66 Z_c                  50 Z_c
+    largest code block K_cb           8448                    3840
+    lowest rate without repetition    1/3                     1/5
 
-    rows 0..3 summed:  the core columns 11-13 cancel, column 10 leaves one shift  ->  p_10
-    row 0, 1, 2:       each then has exactly one unknown core column              ->  p_11, p_12, p_13
-    rows 4..41:        each defines one extension column                          ->  p_14 .. p_51
+The K systematic bits c are the K' information bits followed by K - K' filler bits (zeros, known to
+the receiver). With s systematic columns, the encoder finds the parity w such that H [c; w] = 0:
 
-The first 2 Z_c systematic bits are never transmitted (d_k = c_{k + 2 Z_c}): N = 50 Z_c coded bits
-enter rate matching. ``encode`` returns the full 52 Z_c word; ``rate_matching`` does the rest.
+    rows 0..3 summed:  core columns s+1 .. s+3 cancel, column s leaves one shift  ->  p_s
+    row 0, 1, 2:       each then has exactly one unknown core column              ->  p_s+1 .. p_s+3
+    rows 4..:          each defines one extension column, s + i for row i
 
-Parameter selection (Section 5.2.2, one code block)
----------------------------------------------------
-    K_b = 10 if K' > 640,  9 if K' > 560,  8 if K' > 192,  else 6
+The shift left in column s is 0 or 1 except for BG1 with i_LS = 6, where it is 105 mod Z_c.
+
+The first 2 Z_c systematic bits are never transmitted (d_k = c_{k + 2 Z_c}): N bits enter rate
+matching. ``encode`` returns the full N + 2 Z_c word; ``rate_matching`` does the rest.
+
+Parameter selection (Section 5.2.2)
+-----------------------------------
+    BG1: K_b = 22
+    BG2: K_b = 10 if B > 640,  9 if B > 560,  8 if B > 192,  else 6
     Z_c = the smallest lifting size (any set) with K_b Z_c >= K'
-Code block segmentation (K' > K_cb = 3840) and the code-block CRC are not implemented yet.
+The spec selects K_b from B, the transport block size with its CRC, and this module from K'. The two
+agree: B = K' for one code block, and with several (B > 3840) K' > 640 as well. Longer blocks are
+split by ``segmentation``.
 
 Decoding: layered belief propagation
 ------------------------------------
@@ -42,7 +53,7 @@ with CN one of
     "ms":  plain min-sum (alpha = 1)
 Layered scheduling uses each update within the same iteration and converges in about half the
 iterations of flooding. Decoding stops per code word as soon as the hard decision satisfies all
-42 Z_c checks (early termination), or after ``max_iter`` iterations.
+checks (early termination), or after ``max_iter`` iterations.
 
 LLR convention as everywhere in nrsim: L = ln P(b=0)/P(b=1), hard decision ``L < 0``.
 """
@@ -54,10 +65,11 @@ from functools import lru_cache
 
 import numpy as np
 
-from .ldpc_tables import BG2, BG2_COLS, BG2_ROWS, LIFTING_SETS
+from .ldpc_tables import BG1, BG1_COLS, BG1_ROWS, BG2, BG2_COLS, BG2_ROWS, LIFTING_SETS
 
-K_CB_BG2 = 3840            # maximum code block size of BG2 (38.212 Section 5.2.2)
-N_SYS_COLS = 10            # systematic columns of BG2
+K_CB = {1: 8448, 2: 3840}  # maximum code block size per base graph (38.212 Section 5.2.2)
+N_SYS_COLS = {1: 22, 2: 10}                                 # systematic columns
+_BASE_GRAPHS = {1: (BG1, BG1_ROWS, BG1_COLS), 2: (BG2, BG2_ROWS, BG2_COLS)}
 N_PUNCTURED_COLS = 2       # the first 2 Z_c systematic bits are not transmitted
 KNOWN_LLR = 1e3            # LLR given to filler bits, known zeros (finite, so BP's tanh stays exact)
 _LLR_CLIP = 1e4            # posterior clip, far beyond any channel LLR
@@ -75,8 +87,10 @@ def set_index(zc: int) -> int:
     raise ValueError(f"{zc} is not a lifting size of 38.212 Table 5.3.2-1")
 
 
-def select_kb(k_info: int) -> int:
-    """K_b for base graph 2 (38.212 Section 5.2.2)."""
+def select_kb(k_info: int, bg: int = 2) -> int:
+    """K_b (38.212 Section 5.2.2)."""
+    if bg == 1:
+        return N_SYS_COLS[1]
     if k_info > 640:
         return 10
     if k_info > 560:
@@ -88,8 +102,9 @@ def select_kb(k_info: int) -> int:
 
 @dataclass(frozen=True, eq=False)   # identity hash: ldpc_code() caches one object per code
 class LDPCCode:
-    """One lifted BG2 code: everything the encoder, rate matching and decoder need."""
+    """One lifted base graph: everything the encoder, rate matching and decoder need."""
 
+    bg: int                             # base graph, 1 or 2
     k_info: int                         # K': information bits (code block incl. its CRC)
     zc: int                             # lifting size Z_c
     i_ls: int                           # set index of Z_c
@@ -97,59 +112,74 @@ class LDPCCode:
     layers: tuple                       # per base row: (columns (d,), shifts (d,)) with P = V mod Z_c
 
     @property
-    def k(self) -> int:                 # K = 10 Z_c systematic bits incl. filler
-        return N_SYS_COLS * self.zc
+    def n_sys_cols(self) -> int:        # systematic base-graph columns: 22 or 10
+        return N_SYS_COLS[self.bg]
+
+    @property
+    def n_rows(self) -> int:
+        return _BASE_GRAPHS[self.bg][1]
+
+    @property
+    def n_cols(self) -> int:
+        return _BASE_GRAPHS[self.bg][2]
+
+    @property
+    def k(self) -> int:                 # K = 22 Z_c or 10 Z_c systematic bits incl. filler
+        return self.n_sys_cols * self.zc
 
     @property
     def n_filler(self) -> int:
         return self.k - self.k_info
 
     @property
-    def n_full(self) -> int:            # 52 Z_c: every column of H
-        return BG2_COLS * self.zc
+    def n_full(self) -> int:            # every column of H: 68 Z_c or 52 Z_c
+        return self.n_cols * self.zc
 
     @property
-    def n(self) -> int:                 # N = 50 Z_c bits after removing the punctured 2 Z_c
-        return (BG2_COLS - N_PUNCTURED_COLS) * self.zc
+    def n(self) -> int:                 # N = 66 Z_c or 50 Z_c: without the punctured 2 Z_c
+        return (self.n_cols - N_PUNCTURED_COLS) * self.zc
 
     @property
     def n_checks(self) -> int:
-        return BG2_ROWS * self.zc
+        return self.n_rows * self.zc
 
     @property
-    def filler_slice(self) -> slice:    # filler positions in the full 52 Z_c word
+    def filler_slice(self) -> slice:    # filler positions in the full word
         return slice(self.k_info, self.k)
 
     def base_matrix(self) -> np.ndarray:
-        """42 x 52 shift matrix P_ij (-1 for a zero block)."""
-        b = -np.ones((BG2_ROWS, BG2_COLS), dtype=int)
+        """Base-graph-sized shift matrix P_ij (-1 for a zero block)."""
+        b = -np.ones((self.n_rows, self.n_cols), dtype=int)
         for i, (cols, shifts) in enumerate(self.layers):
             b[i, cols] = shifts
         return b
 
 
 @lru_cache(maxsize=None)
-def ldpc_code(k_info: int, zc: int | None = None) -> LDPCCode:
-    """The BG2 code for K' information bits; ``zc`` forces a lifting size (tests use small ones)."""
-    if not 1 <= k_info <= K_CB_BG2:
-        raise ValueError(f"K' = {k_info}: one BG2 code block holds 1..{K_CB_BG2} bits "
-                         "(code block segmentation is not implemented)")
-    kb = select_kb(k_info)
+def ldpc_code(k_info: int, zc: int | None = None, bg: int = 2) -> LDPCCode:
+    """The code for one block of K' bits; ``zc`` forces a lifting size (tests use small ones)."""
+    if bg not in _BASE_GRAPHS:
+        raise ValueError("bg must be 1 or 2")
+    if not 1 <= k_info <= K_CB[bg]:
+        raise ValueError(f"K' = {k_info}: one BG{bg} code block holds 1..{K_CB[bg]} bits "
+                         "(longer transport blocks go through segmentation)")
+    kb = select_kb(k_info, bg)
     if zc is None:
         zs = lifting_sizes()
         zc = int(zs[np.searchsorted(zs, -(-k_info // kb))])   # smallest Z with K_b Z >= K'
-    if N_SYS_COLS * zc < k_info:
+    if N_SYS_COLS[bg] * zc < k_info:
         raise ValueError(f"Z_c = {zc} is too small for K' = {k_info}")
     i_ls = set_index(zc)
-    rows: list[list[tuple[int, int]]] = [[] for _ in range(BG2_ROWS)]
-    for i, j, v in BG2:
+    entries, n_rows, _ = _BASE_GRAPHS[bg]
+    rows: list[list[tuple[int, int]]] = [[] for _ in range(n_rows)]
+    for i, j, v in entries:
         rows[i].append((j, v[i_ls] % zc))
     layers = tuple((np.array([j for j, _ in r]), np.array([p for _, p in r])) for r in rows)
-    return LDPCCode(k_info=k_info, zc=zc, i_ls=i_ls, kb=kb, layers=layers)
+    return LDPCCode(bg=bg, k_info=k_info, zc=zc, i_ls=i_ls, kb=kb, layers=layers)
 
 
 def parity_check_matrix(code: LDPCCode):
-    """H (42 Z_c x 52 Z_c) as a scipy CSR matrix of 0/1, built literally from the spec definition."""
+    """H (n_checks x n_full) as a scipy CSR matrix of 0/1, built literally from the spec definition."""
     from scipy.sparse import csr_matrix
 
     z = code.zc
@@ -169,7 +199,7 @@ def _shift(x: np.ndarray, p: int) -> np.ndarray:
 
 
 def encode(code: LDPCCode, info_bits: np.ndarray) -> np.ndarray:
-    """Systematic BG2 encoding. ``info_bits`` (..., K') -> full code word (..., 52 Z_c) of 0/1.
+    """Systematic encoding. ``info_bits`` (..., K') -> full code word (..., N + 2 Z_c) of 0/1.
 
     The word holds [information, filler zeros, core parity, extension parity]; it satisfies
     H c = 0 including the 2 Z_c bits that rate matching later punctures.
@@ -178,11 +208,11 @@ def encode(code: LDPCCode, info_bits: np.ndarray) -> np.ndarray:
     lead = info_bits.shape[:-1]
     if info_bits.shape[-1] != code.k_info:
         raise ValueError(f"expected {code.k_info} information bits, got {info_bits.shape[-1]}")
-    z = code.zc
-    cw = np.zeros(lead + (BG2_COLS, z), dtype=np.uint8)
+    z, n_sys = code.zc, code.n_sys_cols
+    cw = np.zeros(lead + (code.n_cols, z), dtype=np.uint8)
     sys = np.zeros(lead + (code.k,), dtype=np.uint8)
     sys[..., :code.k_info] = info_bits
-    cw[..., :N_SYS_COLS, :] = sys.reshape(lead + (N_SYS_COLS, z))
+    cw[..., :n_sys, :] = sys.reshape(lead + (n_sys, z))
 
     def row_sum(i: int, skip: int | None = None) -> np.ndarray:
         cols, shifts = code.layers[i]
@@ -192,19 +222,20 @@ def encode(code: LDPCCode, info_bits: np.ndarray) -> np.ndarray:
                 acc ^= _shift(cw[..., j, :], p)
         return acc
 
-    # Core: summing rows 0..3 cancels columns 11-13; column 10's shifts leave one block I_b.
+    # Core: summing rows 0..3 cancels the last three core columns; the first leaves one block I_b.
     lam = [row_sum(i, skip=None) for i in range(4)]       # parity columns still zero here
     s = lam[0] ^ lam[1] ^ lam[2] ^ lam[3]
-    p10 = [p for i in range(4) for j, p in zip(*code.layers[i]) if j == 10]
-    counts = {p: p10.count(p) for p in p10}
+    first = [p for i in range(4) for j, p in zip(*code.layers[i]) if j == n_sys]
+    counts = {p: first.count(p) for p in first}
     odd = [p for p, n in counts.items() if n % 2]
     if len(odd) != 1:
         raise AssertionError("base graph core is not of the 38.212 dual-diagonal form")
-    cw[..., 10, :] = np.roll(s, int(odd[0]), axis=-1)     # solve I_b p = s  ->  p = roll(s, +b)
-    for i, col in ((0, 11), (1, 12), (2, 13)):            # one new core column per row, shift 0
+    cw[..., n_sys, :] = np.roll(s, int(odd[0]), axis=-1)  # solve I_b p = s  ->  p = roll(s, +b)
+    for i in range(3):                                    # one new core column per row, shift 0
+        col = n_sys + 1 + i
         cw[..., col, :] = row_sum(i, skip=col)
-    for i in range(4, BG2_ROWS):                          # extension: column 10 + i, shift 0
-        cw[..., 10 + i, :] = row_sum(i, skip=10 + i)
+    for i in range(4, code.n_rows):                       # extension: column n_sys + i, shift 0
+        cw[..., n_sys + i, :] = row_sum(i, skip=n_sys + i)
     return cw.reshape(lead + (code.n_full,))
 
 
@@ -228,12 +259,12 @@ def _decoder_tables(code: LDPCCode):
 
 
 def syndrome(code: LDPCCode, hard: np.ndarray) -> np.ndarray:
-    """H c mod 2 for hard bits (B, 52 Z_c) -> (B, 42 Z_c)."""
+    """H c mod 2 for hard bits (B, n_full) -> (B, n_checks)."""
     return _syndrome_t(code, np.ascontiguousarray(np.asarray(hard, dtype=np.uint8).T)).T
 
 
 def _syndrome_t(code: LDPCCode, hard_t: np.ndarray) -> np.ndarray:
-    """Same, with code words along the last axis: (52 Z_c, B) uint8 -> (42 Z_c, B)."""
+    """Same, with code words along the last axis: (n_full, B) uint8 -> (n_checks, B)."""
     _, edge_var, starts = _decoder_tables(code)
     return np.bitwise_xor.reduceat(hard_t[edge_var], starts, axis=0)
 
@@ -270,14 +301,14 @@ def check_node(q: np.ndarray, algorithm: str = "nms", alpha: float = 0.75, beta:
 @dataclass
 class DecodeResult:
     info_bits: np.ndarray     # (B, K') hard decisions
-    llr: np.ndarray           # (B, 52 Z_c) a-posteriori LLRs
+    llr: np.ndarray           # (B, n_full) a-posteriori LLRs
     valid: np.ndarray         # (B,) bool: all parity checks satisfied
     iterations: np.ndarray    # (B,) iterations used
 
 
 def decode(code: LDPCCode, llr: np.ndarray, max_iter: int = 20, algorithm: str = "nms",
            alpha: float = 0.75, beta: float = 0.5, early_stop: bool = True) -> DecodeResult:
-    """Layered decoding of channel LLRs (B, 52 Z_c): 0 for punctured bits, +large for filler.
+    """Layered decoding of channel LLRs (B, n_full): 0 for punctured bits, +large for filler.
 
     ``rate_matching.rate_recover`` produces exactly this input. Internally the code words are the
     last (contiguous) axis, so gathering a layer's variables copies whole rows.
@@ -292,7 +323,7 @@ def decode(code: LDPCCode, llr: np.ndarray, max_iter: int = 20, algorithm: str =
     valid_out = np.zeros(b_total, dtype=bool)
 
     active = np.arange(b_total)
-    post = np.ascontiguousarray(llr.T)                                  # (52 Z_c, B)
+    post = np.ascontiguousarray(llr.T)                                  # (n_full, B)
     msgs = [np.zeros(idx.shape + (b_total,)) for idx in layer_idx]      # (d, Z_c, B) per layer
     for it in range(1, max_iter + 1):
         for idx, r in zip(layer_idx, msgs):

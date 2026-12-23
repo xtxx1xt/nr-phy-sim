@@ -1,7 +1,13 @@
-"""Channel coding: 5G NR LDPC (base graph 2) and its rate matching, 3GPP TS 38.212."""
+"""Channel coding of the shared channel, 3GPP TS 38.212: CRC, segmentation, LDPC, rate matching."""
 
+from .crc import crc_attach, crc_check, crc_length, crc_parity
 from .ldpc import DecodeResult, LDPCCode, check_node, decode, encode, ldpc_code, parity_check_matrix, syndrome
-from .rate_matching import k0, rate_match, rate_recover
+from .rate_matching import k0, limited_buffer_size, rate_match, rate_recover
+from .segmentation import Segmentation, desegment, rate_matched_sizes, segment, segmentation, select_base_graph
+from .transport import DecodedTransportBlock, TransportBlockCoding, dlsch_coding, dlsch_decode, dlsch_encode
 
-__all__ = ["DecodeResult", "LDPCCode", "check_node", "decode", "encode", "ldpc_code",
-           "parity_check_matrix", "syndrome", "k0", "rate_match", "rate_recover"]
+__all__ = ["crc_attach", "crc_check", "crc_length", "crc_parity",
+           "DecodeResult", "LDPCCode", "check_node", "decode", "encode", "ldpc_code",
+           "parity_check_matrix", "syndrome", "k0", "limited_buffer_size", "rate_match", "rate_recover",
+           "Segmentation", "desegment", "rate_matched_sizes", "segment", "segmentation", "select_base_graph",
+           "DecodedTransportBlock", "TransportBlockCoding", "dlsch_coding", "dlsch_decode", "dlsch_encode"]

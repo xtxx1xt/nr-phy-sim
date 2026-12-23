@@ -1,16 +1,16 @@
 # nr-phy-sim
 
-A 5G NR physical-layer link-level simulator written to 3GPP TS 38.211 / 38.214 / TR 38.901, with
-channel coding, MIMO and digital mitigation of RF impairments on the roadmap. Every block is validated
+A 5G NR physical-layer link-level simulator written to 3GPP TS 38.211 / 38.212 / 38.214 / TR 38.901, with
+MIMO and digital mitigation of RF impairments on the roadmap. Every block is validated
 against closed-form theory, an independent reference implementation, or its own statistical definition,
 and all of it is reproducible with one command.
 
 ```
-TX:  bits → LDPC BG2 + rate matching (38.212)* → QAM (38.211 §5.1) → resource grid + DM-RS (§7.4.1.1) → CP-OFDM (§5.3.1)
-                                                                                                         ↓
-                                                               TDL-A / TDL-C fading, Jakes Doppler (38.901 §7.7.2)
-                                                                                                         ↓  + AWGN
-RX:  bits ← layered LDPC decoder ← rate recovery* ← soft LLR demapper ← ZF / MMSE ← LS / LMMSE estimation ← OFDM demod.
+TX:  bits → CRC, segmentation, LDPC, rate matching (38.212)* → QAM (38.211 §5.1) → resource grid + DM-RS (§7.4.1.1) → CP-OFDM (§5.3.1)
+                                                                                                                                 ↓
+                                                                       TDL-A / TDL-C fading, Jakes Doppler (38.901 §7.7.2)
+                                                                                                                                 ↓  + AWGN
+RX:  bits ← CRC checks ← layered LDPC decoder ← rate recovery* ← soft LLR demapper ← ZF / MMSE ← LS / LMMSE estimation ← OFDM demod.
 
 * validated over AWGN so far; the coded link through OFDM and fading is next on the roadmap
 ```
@@ -35,11 +35,16 @@ RX:  bits ← layered LDPC decoder ← rate recovery* ← soft LLR demapper ← 
 | LMMSE whose prior is the true covariance: measured vs. predicted MSE | within 8 % at 0, 15, 30 dB |
 | Practical LMMSE (exponential PDP, DS and f_D known) vs. ideal CSI, 16QAM, BER 10⁻² | **0.09 dB** at 3 km/h, 1.4 dB at 160 km/h |
 | Best LS vs. ideal CSI, same conditions | 0.65 dB at 3 km/h, 2.7 dB at 160 km/h |
-| LDPC BG2 encoder, all 51 lifting sizes | H·c = 0; equal to an independent GF(2) solve of H |
+| LDPC encoder, BG1 and BG2, all 51 lifting sizes | H·c = 0; equal to an independent GF(2) solve of H |
 | Rate matching vs. the 38.212 §5.4.2 procedure, rv 0–3, Q_m 1–8, with repetition | bit-exact |
+| CRC24A/B/C, 16, 11, 6 vs. bit-by-bit long division and the published check values | exact |
+| Segmentation, E_r split, concatenation vs. the 38.212 §5.2.2 / §5.4.2.1 loops | exact |
 | BP check node vs. the exact a-posteriori LLR of a parity check (enumeration) | within 10⁻⁹ |
 | Layered BP, K' = 1024, R = 1/3, 1/2, 2/3, QPSK: gap to the finite-blocklength limit at BLER 10⁻² | **0.57–0.62 dB** |
 | Offset min-sum (β = 0.5) vs. BP, same code words | 0.07–0.25 dB (plain min-sum: 1.0 dB at R = 1/2) |
+| Full DL-SCH chain, 1 to 5 code blocks: gap to the finite-blocklength limit at BLER 0.1 | **0.47 dB** (BG1, R = 1/2), 0.60 dB (BG2, R = 1/4) |
+| BG2 vs. BG1 at K' = 2048, BLER 10⁻² | BG2 0.46 dB better at R = 1/4, equal within 0.07 dB for R = 1/3 to 3/4, 0.13 dB worse at R = 5/6 |
+| Transport block BLER vs. 1 − (1 − BLER_CB)^C, 16 points | within 0.8 standard deviations |
 
 ## 1. Modulation and the AWGN baseline
 
@@ -134,17 +139,20 @@ All receivers run on the same slots, channels and noise, so the curves differ on
 
 ## 5. Channel coding: 5G NR LDPC
 
-**Code.** Base graph 2 (38.212 Table 5.3.2-3, 42 × 52, 197 shifts per set) lifted by Z_c from
-Table 5.3.2-1, selected per §5.2.2 (K_b = 6/8/9/10 from K', smallest Z_c with K_b·Z_c ≥ K'). The
+**Code.** Base graph 1 (38.212 Table 5.3.2-2, 46 × 68, 316 shifts per set) and base graph 2
+(Table 5.3.2-3, 42 × 52, 197 shifts), lifted by Z_c from Table 5.3.2-1, selected per §5.2.2 (K_b = 22
+for BG1, 6/8/9/10 for BG2, smallest Z_c with K_b·Z_c ≥ K'). The
 encoder uses the dual-diagonal core: summing base rows 0–3 cancels the core columns and leaves one
 circulant for the first parity block, the other three follow row by row, and each extension row
 defines one more parity block. Filler bits are zeros the decoder knows; the first 2 Z_c systematic
 bits are punctured.
 
-**Rate matching (§5.4.2).** Circular buffer from k0(rv) (13, 25, 43 · N_cb/(50 Z_c) Z_c for rv 1–3),
+**Rate matching (§5.4.2).** Circular buffer from k0(rv) (Table 5.4.2.1-2),
 skipping filler bits, repeating when E exceeds the buffer, then the row-column bit interleaver that
 puts systematic bits on the stronger QAM label bits. Rate recovery adds LLRs back where they came
-from, so repetitions and HARQ retransmissions combine automatically.
+from, so repetitions and HARQ retransmissions combine automatically. The buffer can be limited to
+N_cb = min(N, N_ref) (LBRM, always on for the DL-SCH, §7.2.5); TBS_LBRM is an input until the
+transport block size of 38.214 is implemented, and the results below use the full buffer.
 
 **Decoding.** Layered (one base row = Z_c checks in parallel), with sum-product (exact), normalised,
 offset or plain min-sum check nodes, and per-code-word early termination on the syndrome.
@@ -171,14 +179,50 @@ independent BI-AWGN uses per symbol, so it applies exactly with n = E coded bits
   offset min-sum 11.4, normalised 12.7, plain min-sum 19.7 of 20. With early termination,
   high-SNR words take 4–5.
 - **Undetected errors exist**: a handful of words (14 in 8.6 × 10⁵ decodings, all in or near the waterfall)
-  converged to a *different valid code word*, so the syndrome check passed. That is what the CRC
-  attached before encoding (38.212 §5.1) is for; it comes with code block segmentation.
+  converged to a *different valid code word*, so the syndrome check passed. A CRC16 at the end of
+  the information bits would have caught all 14; see the next section.
+
+## 6. Transport blocks: CRC, segmentation, base graph selection
+
+**Chain (38.212 §7.2).** The payload of A bits gets a CRC24A (A > 3824) or CRC16. BG2 is used if
+A ≤ 292, or A ≤ 3824 and R ≤ 0.67, or R ≤ 0.25; otherwise BG1. If the result exceeds K_cb (8448 or
+3840) it is cut into C = ⌈B / (K_cb − 24)⌉ equal blocks, each with its own CRC24B. Every block is
+encoded and rate matched on its own; the G coded bits are shared in whole modulation symbols, so E_r
+differs by at most N_L·Q_m between blocks.
+
+**The CRC is linear** (zero initial state, no inversion): whether an error is caught depends on the
+error pattern alone, not on the data. All CRCs can therefore be judged on the same decoding errors.
+
+![Transport block BLER and error detection](docs/figures/bler_transport_block.png)
+
+- **A transport block fails if any code block does**: BLER_TB = 1 − (1 − BLER_CB)^C holds at every
+  point. The price of 5 blocks instead of 1 at nearly the same K' is only 0.07 dB at BLER 0.1, because
+  the waterfall is steep.
+- **Gap to the limit at BLER 0.1**: 0.47 dB for BG1 at R = 1/2, 0.60 dB for BG2 at R = 1/4, CRC overhead
+  included. Not one wrong payload was acknowledged in these runs.
+- **Why two CRCs.** The code block CRC says *which* block failed (early stopping, code-block-group
+  retransmission); the transport block CRC covers the reassembled whole.
+- **The LDPC syndrome is not enough** (right panel). With a deliberately short code (K' = 40), 4,888 of
+  174,495 wrong words satisfied every parity check. CRC6 missed 46 of those and CRC11 missed 1; the
+  16- and 24-bit CRCs missed none. For patterns unrelated to the generator 2^−L predicts 76 and 2.4:
+  decoder errors are structured, so 2^−L is an order of magnitude here, not a law.
+
+**BG1 or BG2?** Both can carry K' = 2048, so the selection rule can be tested on equal terms:
+
+![BG1 vs. BG2](docs/figures/gap_bg1_bg2.png)
+
+- **At R = 1/4 BG2 wins by 0.46 dB.** BG1 has no parity left below R = 1/3 and repeats bits, which adds
+  energy but no coding gain. This is the R ≤ 0.25 rule.
+- **From R = 1/3 to 3/4 they are equal** within 0.07 dB, so at this length the A ≤ 3824 and R ≤ 0.67
+  boundaries are not a performance cliff.
+- **At R = 5/6 BG1 wins by 0.13 dB**: only about 4 of BG2's 42 parity columns are sent. BG1 also allows blocks
+  2.2 times as long, so a large transport block needs fewer of them.
 
 ## Reproducing everything
 
 ```bash
-nrsim reproduce            # every experiment above with its acceptance check; refreshes docs/figures (~15 min)
-nrsim reproduce --quick    # smoke run of the same, into results/reproduce_quick/ (~2 min)
+nrsim reproduce            # every experiment above with its acceptance check; refreshes docs/figures (~45 min on 4 cores)
+nrsim reproduce --quick    # smoke run of the same, into results/reproduce_quick/ (~7 min)
 ```
 
 `docs/figures.yaml` maps each figure to the experiment that makes it; `docs/summaries.json` holds the
@@ -203,7 +247,7 @@ conda create -n nrsim python=3.11 -y      # or: python3.11 -m venv .venv && sour
 conda activate nrsim
 pip install -r requirements.txt           # pinned, same as CI
 pip install -e .                          # editable install, provides the `nrsim` command
-pytest -m "not slow"                      # fast suite, about 20 s
+pytest -m "not slow"                      # fast suite, about 30 s
 ```
 
 **Jupyter.** `pip install -r requirements-dev.txt`, then
@@ -226,8 +270,10 @@ src/nrsim/
                      fractional-delay filters, time-varying convolution, ideal CSI
   receiver/          LS (frequency / time interpolation) and LMMSE (frequency then time;
                      exponential / flat / genie priors) channel estimation; ZF and MMSE equalisers
-  coding/            38.212 LDPC: BG2 table and lifting sizes, parameter selection, encoder, layered
-                     decoder (BP / normalised / offset / plain min-sum); rate matching and recovery
+  coding/            38.212 shared-channel coding. crc.py: all CRCs of §5.1; segmentation.py: base graph
+                     rule, code blocks, E_r; ldpc.py: BG1 / BG2, lifting, encoder, layered decoder
+                     (BP / normalised / offset / plain min-sum); rate_matching.py: matching and
+                     recovery; transport.py: the whole DL-SCH chain, payload to coded bits and back
   theory.py          AWGN and Rayleigh BER of Gray QAM; the "gap in dB" metric; BI-AWGN capacity,
                      dispersion and the finite-blocklength normal approximation
   metrics.py         EVM, NMSE
@@ -272,12 +318,14 @@ tests/               unit tests per block, regression tests against theory, end-
 | `test_tdl.py` | tables normalised; delay scaling; in-band accuracy of the delay filters; interpolated vs. exact fading; Y = H·X; tap powers; Jakes correlation; frequency correlation; Rayleigh tail; fading link vs. expected errors |
 | `test_receiver.py` | interpolation weights; exactness on flat and linearly varying channels; LS pilot error = N0/\|X\|²; SISO MMSE = ZF after bias removal; biased MMSE has lower MSE; receivers share one link |
 | `test_lmmse.py` | valid correlations; closed forms; measured MSE = predicted MSE when the prior is true; time-filter limits; prior construction; genie < practical < LS on the link |
-| `test_ldpc.py` | lifting sets; BG2 table structure (dual-diagonal core, identity extension, shift ranges); K_b / Z_c selection; H from the lifting definition; H·c = 0 for all 51 lifting sizes; encoder = independent GF(2) solve; linearity; BP check node = exact parity-check APP; min-sum variants vs. their definition; decoding through puncturing and filler; per-word early stop; BP better than min-sum |
-| `test_rate_matching.py` | k0 table; bit selection and interleaving equal the spec's loops for rv 0–3, Q_m 1–8, short / full / repeated E; punctured and filler bits never sent; rate recovery is the transpose; repetition and HARQ combining add LLRs |
+| `test_ldpc.py` | lifting sets; BG1 and BG2 table structure (dual-diagonal core, identity extension, shift ranges); K_b / Z_c selection; H from the lifting definition; H·c = 0 for all 51 lifting sizes of both graphs; encoder = independent GF(2) solve; linearity; BP check node = exact parity-check APP; min-sum variants vs. their definition; decoding through puncturing and filler; per-word early stop; BP better than min-sum |
+| `test_rate_matching.py` | k0 table for both graphs; limited buffer; bit selection and interleaving equal the spec's loops for rv 0–3, Q_m 1–8, short / full / repeated E; punctured and filler bits never sent; rate recovery is the transpose; repetition and HARQ combining add LLRs |
+| `test_crc.py` | every CRC vs. bit-by-bit long division and published check values; linearity; single errors and bursts up to L always caught; exactly 2^(n−L) of all 2^n error patterns missed |
+| `test_transport.py` | base graph and CRC rules at their boundaries; segmentation and E_r vs. the spec's loops; encoder equals the chain of its parts; noiseless round trips (1–3 blocks, 1–2 layers, QPSK–256QAM, LBRM); a lost block is located; a valid but wrong code word is caught |
 | `test_reproduce.py` | every config and README figure is in the manifest; reproduce runs end to end |
 
-`pytest -m "not slow"` runs in about 20 s and is what CI runs on every push. `pytest` adds the full
-sweeps with their acceptance checks (10–20 minutes; the LDPC sweep dominates).
+`pytest -m "not slow"` runs in about 30 s and is what CI runs on every push. `pytest` adds the full
+sweeps with their acceptance checks (about 45 minutes on 4 cores; the three coding sweeps dominate).
 
 ## Roadmap
 
@@ -286,7 +334,8 @@ sweeps with their acceptance checks (10–20 minutes; the LDPC sweep dominates).
 - [x] TDL-A / TDL-C fading with Jakes Doppler (38.901)
 - [x] LS and LMMSE channel estimation from DM-RS, ZF / MMSE equalisation, model-mismatch study
 - [x] LDPC BG2 encoder, layered BP / min-sum decoders, rate matching (38.212), finite-blocklength validation
-- [ ] CRC and code block segmentation (38.212 §5.1–5.2), coded PDSCH through OFDM and fading, HARQ
+- [x] CRC, code block segmentation, LDPC BG1 and base graph selection: the DL-SCH coding chain (38.212 §7.2)
+- [ ] Coded PDSCH through OFDM and fading, transport block size (38.214) with LBRM, HARQ
 - [ ] LDPC C++ core and fixed-point study
 - [ ] 2×2 / 4×4 spatial multiplexing: MMSE and K-best / MMSE-SIC
 - [ ] PSS timing and CFO estimation

@@ -2,7 +2,7 @@
 
 Chain per code word (38.212 Sections 5.3.2 and 5.4.2, one code block):
 
-    K' bits -> BG2 encoder -> rate matching (rv 0, bit interleaving) -> QPSK -> AWGN
+    K' bits -> BG2 encoder (or BG1, ``bg: 1``) -> rate matching (rv 0, bit interleaving) -> QPSK -> AWGN
             -> exact LLRs -> rate recovery -> layered decoder -> K' bits
 
 The reference curve is the normal approximation (``theory.bler_normal_approx``) for the same
@@ -12,7 +12,9 @@ beat by more than its approximation error. A good LDPC code sits a fraction of a
 All decoders of a code run on the *same* code words and noise (common random numbers), so their
 differences come from the algorithm alone. The stop rule counts the block errors of the first
 decoder listed. Recorded per point and decoder: bit and block errors, average iterations, and
-undetected errors (all parity checks satisfied but information bits wrong).
+undetected errors (all parity checks satisfied but information bits wrong). Of those, ``missed_crc16``
+counts the ones a CRC16 at the end of the K' bits would miss too; the CRC is linear, so this depends
+on the error pattern only and needs no CRC in the simulated data (see ``coding.crc``).
 
 Acceptance at the target BLER (default 1e-2), from log-linear interpolation between points:
   * the first decoder (BP) is between ``na_gap_min_db`` and ``na_gap_max_db`` from the normal
@@ -27,7 +29,7 @@ from pathlib import Path
 import numpy as np
 
 from ..channel import awgn
-from ..coding import decode, encode, ldpc_code, rate_match, rate_recover
+from ..coding import crc_check, decode, encode, ldpc_code, rate_match, rate_recover
 from ..modulation import bits_per_symbol, demodulate, modulate
 from ..plotting import INK, INK_2, save, series_color
 from ..results import write_csv
@@ -57,6 +59,10 @@ def resolve_decoders(entries) -> dict:
     return out
 
 
+def code_of(code_cfg: dict):
+    return ldpc_code(int(code_cfg["k_info"]), bg=int(code_cfg.get("bg", 2)))
+
+
 def code_rate(code_cfg: dict) -> float:
     return code_cfg["k_info"] / code_cfg["e"]
 
@@ -67,7 +73,7 @@ def esn0_from_ebn0(ebn0_db, code_cfg: dict, modulation: str) -> np.ndarray:
 
 def trial(params: dict, ebn0_db: float, rng: np.random.Generator) -> dict:
     cc, mod = params["code"], params["modulation"]
-    code = ldpc_code(int(cc["k_info"]))
+    code = code_of(cc)
     qm, e, b = bits_per_symbol(mod), int(cc["e"]), int(params["codewords_per_trial"])
     bits = rng.integers(0, 2, (b, code.k_info), dtype=np.uint8)
     tx = rate_match(code, encode(code, bits), e, rv=0, qm=qm)
@@ -89,7 +95,9 @@ def trial(params: dict, ebn0_db: float, rng: np.random.Generator) -> dict:
         for k, v in counts.items():
             out[f"{name}|{k}"] = v
         out[f"{name}|iterations"] = int(res.iterations.sum())
-        out[f"{name}|undetected"] = int((blk & res.valid).sum())
+        undetected = blk & res.valid
+        out[f"{name}|undetected"] = int(undetected.sum())
+        out[f"{name}|missed_crc16"] = int(crc_check(wrong[undetected], "16").sum())
     return out
 
 
@@ -99,7 +107,7 @@ def build_points(params: dict) -> list[tuple[dict, float, dict]]:
     for cc in params["codes"]:
         label = cc.get("name") or f"K'={cc['k_info']}, R={code_rate(cc):.2f}"
         p = {k: v for k, v in params.items() if k not in ("codes", "decoders")}
-        p["code"] = {k: cc[k] for k in ("k_info", "e")}
+        p["code"] = {k: cc[k] for k in ("k_info", "e", "bg") if k in cc}
         p["decoders"] = resolve_decoders(cc.get("decoders", default_dec))
         for snr in cc["ebn0_db"]:
             points.append((p, float(snr), {"code": label}))
@@ -110,21 +118,22 @@ def tabulate(results, points, modulation: str) -> list[dict]:
     rows = []
     for r, (p, _, _) in zip(results, points):
         cc = p["code"]
-        code = ldpc_code(int(cc["k_info"]))
+        code = code_of(cc)
         esn0 = float(esn0_from_ebn0(r.snr_db, cc, modulation))
         na = float(bler_normal_approx(esn0, int(cc["e"]), int(cc["k_info"]), modulation))
         for name in p["decoders"]:
             g = lambda k: r.extra.get(f"{name}|{k}", 0.0)  # noqa: E731
             blocks = g("blocks")
             rows.append({
-                "code": r.tags["code"], "k_info": code.k_info, "e": int(cc["e"]), "zc": code.zc,
+                "code": r.tags["code"], "k_info": code.k_info, "e": int(cc["e"]), "bg": code.bg, "zc": code.zc,
                 "rate": round(code.k_info / int(cc["e"]), 4), "decoder": name,
                 "ebn0_db": r.snr_db, "esn0_db": round(esn0, 4),
                 "block_errors": int(g("block_errors")), "blocks": int(blocks),
                 "bler": g("block_errors") / blocks if blocks else float("nan"),
                 "bit_errors": int(g("bit_errors")), "ber": g("bit_errors") / g("bits") if blocks else float("nan"),
                 "avg_iterations": g("iterations") / blocks if blocks else float("nan"),
-                "undetected": int(g("undetected")), "bler_normal_approx": na,
+                "undetected": int(g("undetected")), "missed_crc16": int(g("missed_crc16")),
+                "bler_normal_approx": na,
                 "trials": r.trials, "stopped_by": r.stopped_by,
             })
     return rows
@@ -164,11 +173,12 @@ def summarize(rows, params: dict, points) -> dict:
         at = {n: snr_at_bler(rows, label, n, target, min_err) for n in names}
         gap = at[names[0]] - eb_na
         ok = bool(np.isfinite(gap) and lo <= gap <= hi)
-        entry = {"zc": ldpc_code(int(cc["k_info"])).zc,
+        entry = {"zc": code_of(cc).zc,
                  "ebn0_normal_approx_db": round(float(eb_na), 3),
                  "ebn0_db": {n: (round(v, 3) if np.isfinite(v) else None) for n, v in at.items()},
                  f"{names[0]}_gap_to_normal_approx_db": round(float(gap), 3) if np.isfinite(gap) else None,
-                 "undetected_errors": int(sum(r["undetected"] for r in rows if r["code"] == label))}
+                 "undetected_errors": int(sum(r["undetected"] for r in rows if r["code"] == label)),
+                 "undetected_errors_missed_by_crc16": int(sum(r["missed_crc16"] for r in rows if r["code"] == label))}
         for n in names[1:]:
             loss = at[n] - at[names[0]]
             entry[f"loss_vs_{names[0]}_db|{n}"] = round(float(loss), 3) if np.isfinite(loss) else None

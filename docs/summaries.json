@@ -150,6 +150,7 @@
         },
         "BP (sum-product)_gap_to_normal_approx_db": 0.617,
         "undetected_errors": 7,
+        "undetected_errors_missed_by_crc16": 0,
         "loss_vs_BP (sum-product)_db|offset min-sum, \u03b2 = 0.5": 0.246,
         "loss_vs_BP (sum-product)_db|normalised min-sum, \u03b1 = 0.75": 0.478,
         "passed": true
@@ -165,6 +166,7 @@
         },
         "BP (sum-product)_gap_to_normal_approx_db": 0.612,
         "undetected_errors": 1,
+        "undetected_errors_missed_by_crc16": 0,
         "loss_vs_BP (sum-product)_db|offset min-sum, \u03b2 = 0.5": 0.136,
         "loss_vs_BP (sum-product)_db|normalised min-sum, \u03b1 = 0.75": 0.218,
         "loss_vs_BP (sum-product)_db|min-sum": 1.039,
@@ -180,6 +182,7 @@
         },
         "BP (sum-product)_gap_to_normal_approx_db": 0.574,
         "undetected_errors": 6,
+        "undetected_errors_missed_by_crc16": 0,
         "loss_vs_BP (sum-product)_db|offset min-sum, \u03b2 = 0.5": 0.07,
         "loss_vs_BP (sum-product)_db|normalised min-sum, \u03b1 = 0.75": 0.1,
         "passed": true
@@ -190,6 +193,155 @@
       1.0
     ],
     "passed": true,
-    "elapsed_s": 725.8
+    "elapsed_s": 977.3
+  },
+  "bg_compare": {
+    "bler_target": 0.01,
+    "k_info": 2048,
+    "rates": {
+      "0.250": {
+        "zc": {
+          "bg1": 96,
+          "bg2": 208
+        },
+        "gap_to_normal_approx_db": {
+          "bg1": 1.081,
+          "bg2": 0.624
+        },
+        "bg2_gain_over_bg1_db": 0.457,
+        "passed": true
+      },
+      "0.333": {
+        "zc": {
+          "bg1": 96,
+          "bg2": 208
+        },
+        "gap_to_normal_approx_db": {
+          "bg1": 0.577,
+          "bg2": 0.563
+        },
+        "bg2_gain_over_bg1_db": 0.014,
+        "passed": true
+      },
+      "0.500": {
+        "zc": {
+          "bg1": 96,
+          "bg2": 208
+        },
+        "gap_to_normal_approx_db": {
+          "bg1": 0.557,
+          "bg2": 0.561
+        },
+        "bg2_gain_over_bg1_db": -0.004,
+        "passed": true
+      },
+      "0.667": {
+        "zc": {
+          "bg1": 96,
+          "bg2": 208
+        },
+        "gap_to_normal_approx_db": {
+          "bg1": 0.56,
+          "bg2": 0.497
+        },
+        "bg2_gain_over_bg1_db": 0.063,
+        "passed": true
+      },
+      "0.750": {
+        "zc": {
+          "bg1": 96,
+          "bg2": 208
+        },
+        "gap_to_normal_approx_db": {
+          "bg1": 0.535,
+          "bg2": 0.498
+        },
+        "bg2_gain_over_bg1_db": 0.037,
+        "passed": true
+      },
+      "0.833": {
+        "zc": {
+          "bg1": 96,
+          "bg2": 208
+        },
+        "gap_to_normal_approx_db": {
+          "bg1": 0.466,
+          "bg2": 0.598
+        },
+        "bg2_gain_over_bg1_db": -0.132,
+        "passed": true
+      }
+    },
+    "passed": true,
+    "elapsed_s": 1011.3
+  },
+  "tb_awgn": {
+    "bler_target": 0.1,
+    "transport_blocks": {
+      "BG1, 1 block (A=8192, R=1/2)": {
+        "bg": 1,
+        "code_blocks": 1,
+        "k_prime": 8216,
+        "zc": 384,
+        "tb_crc": "24A",
+        "ebn0_reference_db": 0.308,
+        "ebn0_db": 0.782,
+        "gap_db": 0.474,
+        "max_abs_z_vs_cb_formula": 0.0,
+        "undetected": 0,
+        "false_alarms": 0,
+        "cb_valid_but_crc_failed": 0,
+        "passed": true
+      },
+      "BG1, 5 blocks (A=42016, R=1/2)": {
+        "bg": 1,
+        "code_blocks": 5,
+        "k_prime": 8432,
+        "zc": 384,
+        "tb_crc": "24A",
+        "ebn0_reference_db": 0.372,
+        "ebn0_db": 0.849,
+        "gap_db": 0.478,
+        "max_abs_z_vs_cb_formula": 0.62,
+        "undetected": 0,
+        "false_alarms": 0,
+        "cb_valid_but_crc_failed": 0,
+        "passed": true
+      },
+      "BG2, 3 blocks (A=11424, R=1/4)": {
+        "bg": 2,
+        "code_blocks": 3,
+        "k_prime": 3840,
+        "zc": 384,
+        "tb_crc": "24A",
+        "ebn0_reference_db": -0.543,
+        "ebn0_db": 0.058,
+        "gap_db": 0.6,
+        "max_abs_z_vs_cb_formula": 0.72,
+        "undetected": 0,
+        "false_alarms": 0,
+        "cb_valid_but_crc_failed": 0,
+        "passed": true
+      }
+    },
+    "detection": {
+      "k_info": 40,
+      "e": 60,
+      "esn0_db": 3.0,
+      "blocks": 400000,
+      "block_errors": 174495,
+      "syndrome_valid_errors": 4888,
+      "missed": {
+        "6": 46,
+        "11": 1,
+        "16": 0,
+        "24A": 0,
+        "24B": 0,
+        "24C": 0
+      },
+      "passed": true
+    },
+    "passed": true,
+    "elapsed_s": 526.3
   }
 }

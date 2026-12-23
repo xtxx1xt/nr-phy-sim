@@ -1,0 +1,41 @@
+# Day 9: transport blocks with CRC and code block segmentation (38.212 Section 7.2), QPSK over AWGN.
+#   nrsim run configs/tb_awgn.yaml -j 0 --check      full run (~9 min on 4 cores)
+#   nrsim run configs/tb_awgn.yaml --quick           debugging run
+experiment: tb_awgn
+seed: 2026
+workers: 1
+output_dir: results/tb_awgn
+
+stop:
+  target_errors: 150         # transport block errors
+  max_trials: 150            # x 30 code blocks
+  min_trials: 5
+
+params:
+  modulation: QPSK
+  code_blocks_per_trial: 30  # 30, 6 and 10 transport blocks for C = 1, 5 and 3
+  algorithm: bp
+  max_iter: 20
+  bler_target: 0.1           # the usual operating point of a first transmission
+  min_errors_for_check: 20
+  max_gap_db: 0.8
+  max_z: 4.0
+  transport_blocks:          # a = payload bits, rate = a / G; base graph and segmentation follow
+    - name: "BG1, 1 block (A=8192, R=1/2)"        # K' = 8216, Z_c = 384
+      a: 8192
+      rate: 0.5
+      ebn0_db: [0.65, 0.7, 0.75, 0.8, 0.85, 0.9]
+    - name: "BG1, 5 blocks (A=42016, R=1/2)"      # K' = 8432, Z_c = 384, unequal E_r
+      a: 42016
+      rate: 0.5
+      ebn0_db: [0.7, 0.75, 0.8, 0.85, 0.9]
+    - name: "BG2, 3 blocks (A=11424, R=1/4)"      # K' = 3840, Z_c = 384, no filler
+      a: 11424
+      rate: 0.25
+      ebn0_db: [-0.2, -0.1, 0.0, 0.1, 0.2]
+  detection:                 # a very short code, so that wrong code words are frequent
+    k_info: 40
+    e: 60
+    esn0_db: 3.0
+    codewords_per_trial: 1000
+    trials: 400
