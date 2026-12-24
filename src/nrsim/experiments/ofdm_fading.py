@@ -52,8 +52,10 @@ def make_channel_model(params: dict) -> TDLModel:
     )
 
 
-def transmit_slot(params: dict, n0: float, rng: np.random.Generator) -> dict:
+def transmit_slot(params: dict, n0: float, rng: np.random.Generator, bits: np.ndarray | None = None) -> dict:
     """One PDSCH slot through a fresh TDL realisation plus AWGN of variance n0 per RE.
+
+    ``bits`` are the bits to modulate (scrambled coded bits); without them random bits are sent.
 
     Returns what a receiver gets (Y) and what only the simulator knows (bits, true H).
     Shared by every experiment that runs receivers over fading, so they all see the same link.
@@ -63,7 +65,8 @@ def transmit_slot(params: dict, n0: float, rng: np.random.Generator) -> dict:
     m = bits_per_symbol(pdsch.modulation)
     slot = int(rng.integers(carrier.slots_per_frame))
     n_re = int(data_mask(carrier, pdsch).sum())
-    bits = rng.integers(0, 2, n_re * m, dtype=np.int8)
+    if bits is None:
+        bits = rng.integers(0, 2, n_re * m, dtype=np.int8)
     tx = ofdm.modulate(map_to_grid(modulate(bits, pdsch.modulation), carrier, pdsch, slot), carrier, slot)
 
     channel = TDLChannel(model, carrier.sample_rate, rng)        # new independent realisation
@@ -108,12 +111,17 @@ def estimate_channel(link: dict, receiver: dict, n0: float | None = None) -> np.
     raise ValueError(f"receiver.csi = {csi!r} is not implemented (perfect, ls, lmmse)")
 
 
-def detect(link: dict, H_hat: np.ndarray, n0: float, equalizer: str = "zf") -> int:
-    """Equalise the data REs with H_hat, demap, return the number of bit errors."""
+def soft_bits(link: dict, H_hat: np.ndarray, n0: float, equalizer: str = "zf", method: str = "maxlog") -> np.ndarray:
+    """Equalise the data REs with H_hat and demap: one LLR per modulated bit."""
     carrier, pdsch = link["carrier"], link["pdsch"]
     x_hat, n0_eff = EQUALIZERS[equalizer](extract_data(link["Y"], carrier, pdsch),
                                          extract_data(H_hat, carrier, pdsch), n0)
-    llr = demodulate(x_hat, pdsch.modulation, n0_eff)
+    return demodulate(x_hat, pdsch.modulation, n0_eff, method)
+
+
+def detect(link: dict, H_hat: np.ndarray, n0: float, equalizer: str = "zf") -> int:
+    """Equalise the data REs with H_hat, demap, return the number of bit errors."""
+    llr = soft_bits(link, H_hat, n0, equalizer)
     return int(np.count_nonzero(hard_decision(llr) != link["bits"]))
 
 

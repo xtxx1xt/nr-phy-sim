@@ -80,3 +80,44 @@ def test_normal_approximation_behaves():
     assert all(g > 0 for g in gaps) and np.all(np.diff(gaps) < 0) and gaps[-1] < 0.02
     with pytest.raises(ValueError):
         bler_normal_approx(0.0, 100, 50, "16QAM")
+
+
+def test_bicm_values_for_qpsk_are_two_binary_channels():
+    from nrsim.theory import biawgn_capacity_dispersion, bicm_capacity_dispersion
+
+    x = np.array([-5.0, 0.0, 5.0])
+    for got, ref in zip(bicm_capacity_dispersion(x, "QPSK"), biawgn_capacity_dispersion(x)):
+        np.testing.assert_allclose(got, 2 * np.asarray(ref), atol=1e-9)
+
+
+@pytest.mark.parametrize("name,snr_db", [("16QAM", 6.0), ("64QAM", 12.0)])
+def test_bicm_capacity_and_dispersion_against_the_demapper(name, snr_db):
+    """Mean and variance of sum_k 1 - log2(1 + exp(-+LLR_k)) over simulated symbols."""
+    from nrsim.modulation import bits_per_symbol, demodulate, modulate
+    from nrsim.theory import bicm_capacity_dispersion
+
+    rng, m, n = np.random.default_rng(3), bits_per_symbol(name), 200_000
+    bits, n0 = rng.integers(0, 2, n * m, dtype=np.int8), 10 ** (-snr_db / 10)
+    y = modulate(bits, name) + np.sqrt(n0 / 2) * (rng.normal(size=n) + 1j * rng.normal(size=n))
+    llr = demodulate(y, name, n0, "logmap")
+    dens = (1 - np.logaddexp(0, -(1 - 2.0 * bits) * llr) / np.log(2)).reshape(n, m).sum(axis=1)
+    c, v = bicm_capacity_dispersion(snr_db, name)
+    assert abs(c - dens.mean()) < 5 * dens.std() / np.sqrt(n)
+    assert abs(v / dens.var() - 1) < 0.03
+
+
+def test_parallel_channels_reduce_to_the_awgn_formula():
+    from nrsim.theory import bler_normal_approx, bler_parallel_channels
+
+    snr_db, k = -0.3, 1000
+    snr = np.full(1000, 10 ** (snr_db / 10))
+    one = bler_parallel_channels(snr, [2000], k, "QPSK")
+    assert 0.01 < one < 0.99
+    np.testing.assert_allclose(one, bler_normal_approx(snr_db, 2000, k), rtol=2e-3)     # table interpolation
+    two = bler_parallel_channels(np.tile(snr, 2), [2000, 2000], k, "QPSK")
+    np.testing.assert_allclose(two, 1 - (1 - one) ** 2, rtol=1e-9)
+    faded = snr.copy()
+    faded[:300] = 1e-6                                                                  # 30 % of the symbols lost
+    assert bler_parallel_channels(faded, [2000], k, "QPSK") > 0.999
+    with pytest.raises(ValueError):
+        bler_parallel_channels(snr, [1000], k, "QPSK")

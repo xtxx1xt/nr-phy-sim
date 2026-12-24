@@ -1,0 +1,41 @@
+# Day 11: transport blocks through the whole link: DL-SCH coding -> 16QAM -> CP-OFDM -> TDL-C -> receiver.
+#   nrsim run configs/coded_fading.yaml -j 0 --check      full run (~20 min on 4 cores)
+#   nrsim run configs/coded_fading.yaml --quick           debugging run
+experiment: coded_fading
+seed: 2026
+workers: 1
+output_dir: results/coded_fading
+
+stop:                        # one slot = one transport block; all receivers share the slots
+  target_errors: 250         # transport block errors with the first receiver (ideal CSI)
+  max_trials: 1500
+  min_trials: 300
+
+params:
+  mu: 1
+  n_rb: 51
+  start_symbol: 2
+  modulation: 16QAM
+  dmrs:
+    type_a_position: 2
+    additional_position: 1      # DM-RS at l = 2 and 11
+    cdm_groups_without_data: 2  # DM-RS boosted by 3 dB; 6120 data REs, G = 24480 coded bits per slot
+  tb: {a: 11784, target_rate: 0.478515625}   # 38.214: transport block size of MCS 13 (490/1024) here; 2 code blocks
+  algorithm: bp
+  max_iter: 20
+  equalizer: zf
+  scenarios:                    # in order of increasing delay spread; 10 Hz = 3 km/h at 3.5 GHz
+    - {name: 10 ns, channel: {profile: TDL-C, delay_spread_ns: 10, max_doppler_hz: 10},
+       snr_db: [6, 8, 10, 12, 14, 16, 18, 20]}
+    - {name: 100 ns, channel: {profile: TDL-C, delay_spread_ns: 100, max_doppler_hz: 10},
+       snr_db: [6, 8, 9, 10, 11, 12, 14, 16]}
+    - {name: 300 ns, channel: {profile: TDL-C, delay_spread_ns: 300, max_doppler_hz: 10},
+       snr_db: [6, 8, 9, 10, 11, 12, 13]}
+  csi_scenario: 100 ns          # the one shown in the receiver panel of the figure
+  receivers:                    # first = reference for the stop rule and the SNR penalties
+    - ideal CSI
+    - LMMSE, exponential PDP (DS, f_D known)
+    - LS, average in time
+  bler_target: 0.1
+  min_errors_for_check: 20
+  max_gap_db: 1.0

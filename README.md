@@ -6,13 +6,11 @@ against closed-form theory, an independent reference implementation, or its own 
 and all of it is reproducible with one command.
 
 ```
-TX:  bits → CRC, segmentation, LDPC, rate matching (38.212)* → QAM (38.211 §5.1) → resource grid + DM-RS (§7.4.1.1) → CP-OFDM (§5.3.1)
+TX:  bits → CRC, segmentation, LDPC, rate matching (38.212) → QAM (38.211 §5.1) → resource grid + DM-RS (§7.4.1.1) → CP-OFDM (§5.3.1)
                                                                                                                                  ↓
                                                                        TDL-A / TDL-C fading, Jakes Doppler (38.901 §7.7.2)
                                                                                                                                  ↓  + AWGN
-RX:  bits ← CRC checks ← layered LDPC decoder ← rate recovery* ← soft LLR demapper ← ZF / MMSE ← LS / LMMSE estimation ← OFDM demod.
-
-* validated over AWGN so far; the coded link through OFDM and fading is next on the roadmap
+RX:  bits ← CRC checks ← layered LDPC decoder ← rate recovery ← soft LLR demapper ← ZF / MMSE ← LS / LMMSE estimation ← OFDM demod.
 ```
 
 ## Key results
@@ -47,6 +45,8 @@ RX:  bits ← CRC checks ← layered LDPC decoder ← rate recovery* ← soft LL
 | Full DL-SCH chain, 1 to 5 code blocks: gap to the finite-blocklength limit at BLER 0.1 | **0.47 dB** (BG1, R = 1/2), 0.60 dB (BG2, R = 1/4) |
 | BG2 vs. BG1 at K' = 2048, BLER 10⁻² | BG2 0.46 dB better at R = 1/4, equal within 0.07 dB for R = 1/3 to 3/4, 0.13 dB worse at R = 5/6 |
 | Transport block BLER vs. 1 − (1 − BLER_CB)^C, 16 points | within 0.8 standard deviations |
+| Coded PDSCH over OFDM and TDL-C, ideal CSI: gap to the limit for the channels drawn at BLER 0.1 | **0.5–0.6 dB** at 10, 100 and 300 ns delay spread |
+| Coded PDSCH, practical LMMSE vs. ideal CSI at BLER 0.1 | 0.02 / 0.10 / 0.23 dB at 10 / 100 / 300 ns (LS: 0.75–0.81 dB) |
 
 ## 1. Modulation and the AWGN baseline
 
@@ -249,11 +249,41 @@ error pattern alone, not on the data. All CRCs can therefore be judged on the sa
 - **At R = 5/6 BG1 wins by 0.13 dB**: only about 4 of BG2's 42 parity columns are sent. BG1 also allows blocks
   2.2 times as long, so a large transport block needs fewer of them.
 
+## 7. The coded link over a fading channel
+
+One transport block per slot through the whole chain: 11,784 payload bits (MCS 13 of 38.214 Table 5.1.3.1-1 on
+51 PRB), two BG1 code blocks, scrambling, 16QAM, CP-OFDM, TDL-C at 3 km/h, channel estimation from DM-RS, one-tap
+equaliser, log-MAP LLRs, 20 iterations of layered BP. All receivers decode the same slots.
+
+![Coded BLER in TDL-C fading](docs/figures/bler_coded_fading.png)
+
+**The reference.** The channel hardly changes within a slot, so no code can rescue a slot whose channel is too weak
+for the rate: an outage. For the channel each slot drew, the normal approximation over parallel channels (one per
+resource element, with the capacity and dispersion of 16QAM behind a bitwise demapper) gives the error rate of a very
+good code. Averaged over the same slots as the measurement, the luck of the fades cancels in the gap.
+
+| Delay spread | SNR at BLER 0.1, ideal CSI | Limit | Gap | LMMSE loss | LS loss |
+|---|---|---|---|---|---|
+| 10 ns | 15.0 dB | 14.5 dB | 0.51 dB | 0.02 dB | 0.77 dB |
+| 100 ns | 11.5 dB | 10.9 dB | 0.60 dB | 0.10 dB | 0.75 dB |
+| 300 ns | 10.8 dB | 10.2 dB | 0.63 dB | 0.23 dB | 0.81 dB |
+
+- **Fading, not the code, sets the SNR.** Without fading the same block would need 5.2 dB at the limit. The code and
+  decoder lose about as much here as over AWGN (section 6); the other 5 to 9 dB are the price of the fades.
+- **Delay spread helps.** At 10 ns the 18 MHz band fades almost as one, and BLER falls by only a decade in
+  about 7 dB. At 300 ns every code block spans many independent fades and needs 4.2 dB less SNR.
+- **Channel estimation costs little with LMMSE**, more as the channel becomes more selective. LS costs about 0.8 dB
+  everywhere: it uses no knowledge of the channel's statistics, so its loss is mostly noise.
+- **Code blocks fail together.** Both blocks of a slot see the same fades, so at 100 ns and 12 dB the transport block
+  BLER (0.075) is almost the code block BLER (0.071); the AWGN formula 1 − (1 − BLER_CB)² would give 0.138.
+- The SNR values carry a statistical error of about ±0.4 dB at 10 ns and ±0.2 dB at 100 and 300 ns (95 %), because
+  each depends on the fades drawn. The gaps and losses compare the same slots and are more precise.
+
 ## Reproducing everything
 
 ```bash
-nrsim reproduce            # every experiment above with its acceptance check; refreshes docs/figures (~70 min on 4 cores)
-nrsim reproduce --quick    # smoke run of the same, into results/reproduce_quick/ (~9 min)
+nrsim reproduce            # every experiment above with its acceptance check; refreshes docs/figures (~95 min on 4 cores)
+nrsim reproduce --quick    # smoke run of the same, into results/reproduce_quick/ (~11 min)
 ```
 
 `docs/figures.yaml` maps each figure to the experiment that makes it; `docs/summaries.json` holds the
@@ -302,7 +332,7 @@ src/nrsim/
   nr/numerology.py   carrier: mu, RBs, FFT size, CP length of every symbol (38.211 §4, §5.3.1)
   nr/sequences.py    Gold sequence c(n) (38.211 §5.2.1)
   nr/dmrs.py         PDSCH DM-RS type 1, single symbol, ports 1000-1003 (38.211 §7.4.1.1)
-  nr/pdsch.py        data RE mask and mapping, k first then l (38.211 §7.3.1.5)
+  nr/pdsch.py        scrambling (38.211 §7.3.1.1); data RE mask and mapping, k first then l (§7.3.1.5)
   ofdm.py            CP-OFDM modulation / demodulation with a unitary FFT
   channel/awgn.py    complex AWGN
   channel/tdl.py     TDL-A / TDL-C (38.901 §7.7.2): delay scaling, sum-of-sinusoids Jakes fading,
@@ -314,7 +344,7 @@ src/nrsim/
                      (BP / normalised / offset / plain min-sum); rate_matching.py: matching and
                      recovery; transport.py: the whole DL-SCH chain, payload to coded bits and back
   theory.py          AWGN and Rayleigh BER of Gray QAM; the "gap in dB" metric; BI-AWGN capacity,
-                     dispersion and the finite-blocklength normal approximation
+                     dispersion and the finite-blocklength normal approximation, in AWGN and over fading channels
   metrics.py         EVM, NMSE
   sim/runner.py      Monte Carlo engine: error-count stopping, multiprocessing, seeded per point
   experiments/       one module per experiment: trial function + run() + figures + acceptance check
@@ -349,7 +379,7 @@ tests/               unit tests per block, regression tests against theory, end-
 | Suite | What it checks |
 |---|---|
 | `test_modulation.py` | every label against the 38.211 formulas; Gray property; unit energy; per-axis demapper equals a brute-force 2-D demapper (max-log and log-MAP); closed-form QPSK LLR |
-| `test_theory.py` | BER formula against textbook QPSK and 16QAM expressions; Rayleigh integral against the QPSK closed form; inverse and gap sign; BI-AWGN capacity at the 0.187 dB rate-1/2 limit; dispersion vs. direct integration; normal approximation monotone and approaching capacity |
+| `test_theory.py` | BER formula against textbook QPSK and 16QAM expressions; Rayleigh integral against the QPSK closed form; inverse and gap sign; BI-AWGN capacity at the 0.187 dB rate-1/2 limit; dispersion vs. direct integration; normal approximation monotone and approaching capacity; 16QAM and 64QAM capacity and dispersion vs. simulated LLRs; parallel channels reduce to the AWGN formula |
 | `test_runner.py` | stopping rules, unbiased estimate, determinism across worker counts, config overrides |
 | `test_awgn_regression.py` | simulated BER within 0.2 dB of theory for all modulations and both demappers |
 | `test_numerology.py` | CP lengths per symbol and slot for mu = 0..4; 1 ms subframes; FFT sizes; DC subcarrier |
@@ -364,10 +394,11 @@ tests/               unit tests per block, regression tests against theory, end-
 | `test_rate_matching.py` | k0 table for both graphs; limited buffer; bit selection and interleaving equal the spec's loops for rv 0–3, Q_m 1–8, short / full / repeated E; punctured and filler bits never sent; rate recovery is the transpose; repetition and HARQ combining add LLRs |
 | `test_crc.py` | every CRC vs. bit-by-bit long division and published check values; linearity; single errors and bursts up to L always caught; exactly 2^(n−L) of all 2^n error patterns missed |
 | `test_transport.py` | base graph and CRC rules at their boundaries; segmentation and E_r vs. the spec's loops; encoder equals the chain of its parts; noiseless round trips (1–3 blocks, 1–2 layers, QPSK–256QAM, LBRM); a lost block is located; a valid but wrong code word is caught |
+| `test_coded_fading.py` | scrambling sequence; the payload survives the link only with descrambling; every receiver decodes at high SNR and fails at very low SNR, as the reference predicts; the acceptance logic rejects a link that is too good, too lossy or lets an error through |
 | `test_reproduce.py` | every config and README figure is in the manifest; reproduce runs end to end |
 
 `pytest -m "not slow"` runs in about 30 s and is what CI runs on every push. `pytest` adds the full
-sweeps with their acceptance checks (about 70 minutes on 4 cores; the four coding sweeps dominate).
+sweeps with their acceptance checks (about 95 minutes on 4 cores; the five coding sweeps dominate).
 
 ## Roadmap
 
@@ -378,7 +409,8 @@ sweeps with their acceptance checks (about 70 minutes on 4 cores; the four codin
 - [x] LDPC BG2 encoder, layered BP / min-sum decoders, rate matching (38.212), finite-blocklength validation
 - [x] CRC, code block segmentation, LDPC BG1 and base graph selection: the DL-SCH coding chain (38.212 §7.2)
 - [x] LDPC chain against NVIDIA Sionna; min-sum factor scan and iteration convergence
-- [ ] Coded PDSCH through OFDM and fading, transport block size (38.214) with LBRM, HARQ
+- [x] Coded PDSCH through OFDM and TDL-C fading, against the limit for the channels drawn
+- [ ] Transport block size (38.214) with LBRM, HARQ
 - [ ] LDPC C++ core and fixed-point study
 - [ ] 2×2 / 4×4 spatial multiplexing: MMSE and K-best / MMSE-SIC
 - [ ] PSS timing and CFO estimation

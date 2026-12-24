@@ -23,18 +23,30 @@ vol. 56, no. 5, 2010 (eq. 296, with the 1/2 log2 n term they use for the BI-AWGN
 C and V the capacity and dispersion of the binary-input AWGN channel (mean and variance of the
 information density, by Gauss-Hermite quadrature). Gray QPSK is two independent BI-AWGN uses per
 symbol, each at SNR = Es/N0, so n is the number of coded bits.
+
+Fading: a code block whose symbols see the gains h_1 .. h_S is a code over parallel channels, so C and V
+add up over the symbols it occupies (``bler_parallel_channels``):
+
+    eps(h) ~= Q( (sum C(|h_i|^2 SNR) - k + 0.5 log2 n) / sqrt(sum V(|h_i|^2 SNR)) ).
+
+Averaged over the channel this is the outage probability with a finite-blocklength correction. For 16QAM
+and above C and V are those of bit-interleaved coded modulation (G. Caire, G. Taricco, E. Biglieri,
+"Bit-interleaved coded modulation," IEEE Trans. Inf. Theory, vol. 44, no. 3, 1998): the information
+density of a symbol is the sum over its label bits of 1 - log2(1 + exp(-+LLR)), LLR from the log-MAP
+demapper. That is what a receiver which demaps once and then decodes bits can use.
 """
 
 from __future__ import annotations
 
+from functools import lru_cache
 from typing import Callable
 
 import numpy as np
 from scipy.integrate import quad
 from scipy.optimize import brentq
-from scipy.special import erfc, ndtr
+from scipy.special import erfc, logsumexp, ndtr
 
-from .modulation import bits_per_symbol
+from .modulation import _axis_table, bits_per_symbol
 from .utils import db2lin
 
 
@@ -128,3 +140,53 @@ def esn0_for_bler_normal_approx(target_bler: float, n: int, k: int, name: str = 
     """Es/N0 (dB) at which ``bler_normal_approx`` equals ``target_bler``."""
     f = lambda x: np.log(np.maximum(bler_normal_approx(x, n, k, name), 1e-300)) - np.log(target_bler)  # noqa: E731
     return brentq(f, lo_db, hi_db, xtol=1e-6)
+
+
+def bicm_capacity_dispersion(esn0_db, name: str, n_points: int = 200) -> tuple[np.ndarray, np.ndarray]:
+    """C (bit/symbol) and V (bit^2/symbol) of Gray QAM with bitwise log-MAP demapping, in AWGN at Es/N0.
+
+    I and Q are independent PAM channels, so both values are twice those of one axis.
+    """
+    tab = _axis_table(name.upper())
+    z, w = np.polynomial.hermite_e.hermegauss(n_points)
+    w = w / np.sqrt(2.0 * np.pi) / tab.amp.size                          # noise and equiprobable labels
+    snr = np.atleast_1d(db2lin(esn0_db)).astype(float)
+    c, v = np.empty(snr.size), np.empty(snr.size)
+    for i, g in enumerate(snr):
+        y = tab.amp[:, None] + z[None, :] * np.sqrt(0.5 / g)             # (label sent, noise)
+        metric = -((y[..., None] - tab.amp) ** 2) * g                    # (label sent, noise, label)
+        total = logsumexp(metric, axis=-1)
+        dens = np.zeros_like(y)
+        for k in range(tab.q):                                           # 1 + log2 P(sent bit | y)
+            for b in (0, 1):
+                sel = tab.bits[:, k] == b
+                dens[sel] += 1.0 + (logsumexp(metric[sel][..., sel], axis=-1) - total[sel]) / np.log(2.0)
+        mean = float(np.sum(dens @ w))
+        c[i], v[i] = 2.0 * mean, 2.0 * max(float(np.sum((dens**2) @ w)) - mean**2, 0.0)
+    shape = np.shape(esn0_db)
+    return (c.reshape(shape), v.reshape(shape)) if shape else (c[0], v[0])
+
+
+@lru_cache(maxsize=None)
+def _bicm_table(name: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    x = np.arange(-50.0, 50.01, 0.1)
+    return (x, *bicm_capacity_dispersion(x, name))
+
+
+def bler_parallel_channels(snr: np.ndarray, sizes, k: int, name: str) -> float:
+    """Normal-approximation error rate of a transport block over known per-symbol SNRs (linear).
+
+    ``sizes`` are the coded bits E_r of its code blocks, which take the symbols of ``snr`` in order;
+    each block carries ``k`` bits, and the transport block fails if any of them does.
+    """
+    m = bits_per_symbol(name)
+    sizes = np.asarray(sizes, dtype=int)
+    if sizes.sum() != m * np.size(snr):
+        raise ValueError("the code blocks must fill the symbols exactly")
+    x, c_tab, v_tab = _bicm_table(name.upper())
+    snr_db = 10.0 * np.log10(np.maximum(np.asarray(snr, dtype=float).reshape(-1), 1e-30))
+    starts = np.concatenate([[0], np.cumsum(sizes // m)[:-1]])
+    c = np.add.reduceat(np.interp(snr_db, x, c_tab), starts)
+    v = np.add.reduceat(np.interp(snr_db, x, v_tab), starts)
+    ok = ndtr((c - k + 0.5 * np.log2(sizes)) / np.sqrt(np.maximum(v, 1e-300)))
+    return float(1.0 - np.prod(ok))

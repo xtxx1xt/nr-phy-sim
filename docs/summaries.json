@@ -567,5 +567,79 @@
     },
     "passed": true,
     "elapsed_s": 526.3
+  },
+  "coded_fading": {
+    "bler_target": 0.1,
+    "payload_bits": 11784,
+    "coded_bits": 24480,
+    "bg": 1,
+    "code_blocks": 2,
+    "k_prime": 5928,
+    "awgn_reference_snr_db": 5.19,
+    "scenarios": {
+      "10 ns": {
+        "snr_db": {
+          "ideal CSI": 15.0,
+          "LMMSE, exponential PDP (DS, f_D known)": 15.03,
+          "LS, average in time": 15.77
+        },
+        "reference_snr_db": 14.5,
+        "gap_db": 0.51,
+        "penalty_vs_first_db": {
+          "LMMSE, exponential PDP (DS, f_D known)": 0.02,
+          "LS, average in time": 0.77
+        },
+        "near_target": {
+          "snr_db": 16.0,
+          "bler": 0.0733,
+          "cb_bler": 0.0713,
+          "bler_if_independent": 0.1376
+        }
+      },
+      "100 ns": {
+        "snr_db": {
+          "ideal CSI": 11.52,
+          "LMMSE, exponential PDP (DS, f_D known)": 11.62,
+          "LS, average in time": 12.27
+        },
+        "reference_snr_db": 10.92,
+        "gap_db": 0.6,
+        "penalty_vs_first_db": {
+          "LMMSE, exponential PDP (DS, f_D known)": 0.1,
+          "LS, average in time": 0.75
+        },
+        "near_target": {
+          "snr_db": 12.0,
+          "bler": 0.0753,
+          "cb_bler": 0.0713,
+          "bler_if_independent": 0.1376
+        }
+      },
+      "300 ns": {
+        "snr_db": {
+          "ideal CSI": 10.79,
+          "LMMSE, exponential PDP (DS, f_D known)": 11.02,
+          "LS, average in time": 11.6
+        },
+        "reference_snr_db": 10.16,
+        "gap_db": 0.63,
+        "penalty_vs_first_db": {
+          "LMMSE, exponential PDP (DS, f_D known)": 0.23,
+          "LS, average in time": 0.81
+        },
+        "near_target": {
+          "snr_db": 11.0,
+          "bler": 0.0853,
+          "cb_bler": 0.0807,
+          "bler_if_independent": 0.1548
+        }
+      }
+    },
+    "gaps_within_limits": true,
+    "snr_falls_with_delay_spread": true,
+    "ideal_csi_never_beaten": true,
+    "undetected": 0,
+    "passed": true,
+    "elapsed_s": 1320.2
   }
 }
