@@ -1,0 +1,2 @@
+# For validation/sionna_compare.py only. Needs numpy >= 2.2, so keep it out of the simulator's own environment.
+sionna-no-rt==2.2.1

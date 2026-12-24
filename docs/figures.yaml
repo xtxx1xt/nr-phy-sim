@@ -1,5 +1,5 @@
 # Which experiment produces which figure in the README.
-#   nrsim reproduce            run every experiment with --check, refresh docs/figures/ (~45 min on 4 cores)
+#   nrsim reproduce            run every experiment with --check, refresh docs/figures/ (~70 min on 4 cores)
 #   nrsim reproduce --quick    fast smoke run into results/reproduce_quick/, docs/ untouched
 # Paths: configs are relative to the project root; figures map "file in the run's output" -> "file in docs/figures".
 - config: configs/awgn_ber.yaml
@@ -20,6 +20,8 @@
   figures: {ber_lmmse_mismatch.png: ber_lmmse_mismatch.png, nmse_lmmse_mismatch.png: nmse_lmmse_mismatch.png}
 - config: configs/ldpc_awgn.yaml
   figures: {bler_ldpc_awgn.png: bler_ldpc_awgn.png, bler_ldpc_decoders.png: bler_ldpc_decoders.png}
+- config: configs/nms_study.yaml
+  figures: {nms_alpha.png: nms_alpha.png, nms_convergence.png: nms_convergence.png}
 - config: configs/bg_compare.yaml
   figures: {gap_bg1_bg2.png: gap_bg1_bg2.png}
 - config: configs/tb_awgn.yaml

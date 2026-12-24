@@ -42,6 +42,8 @@ RX:  bits ← CRC checks ← layered LDPC decoder ← rate recovery* ← soft LL
 | BP check node vs. the exact a-posteriori LLR of a parity check (enumeration) | within 10⁻⁹ |
 | Layered BP, K' = 1024, R = 1/3, 1/2, 2/3, QPSK: gap to the finite-blocklength limit at BLER 10⁻² | **0.57–0.62 dB** |
 | Offset min-sum (β = 0.5) vs. BP, same code words | 0.07–0.25 dB (plain min-sum: 1.0 dB at R = 1/2) |
+| CRC24A + LDPC + RV0 rate matching vs. NVIDIA Sionna 2.2.1, 15 configurations, both base graphs | bit-exact |
+| BLER vs. Sionna, same configuration, R = 1/3, 1/2, 2/3 × BP, offset, normalised min-sum: Eb/N0 at BLER 0.1 | within **0.004 dB** |
 | Full DL-SCH chain, 1 to 5 code blocks: gap to the finite-blocklength limit at BLER 0.1 | **0.47 dB** (BG1, R = 1/2), 0.60 dB (BG2, R = 1/4) |
 | BG2 vs. BG1 at K' = 2048, BLER 10⁻² | BG2 0.46 dB better at R = 1/4, equal within 0.07 dB for R = 1/3 to 3/4, 0.13 dB worse at R = 5/6 |
 | Transport block BLER vs. 1 − (1 − BLER_CB)^C, 16 points | within 0.8 standard deviations |
@@ -173,14 +175,43 @@ independent BI-AWGN uses per symbol, so it applies exactly with n = E coded bits
   code words per second per core; the C++ core on the roadmap is for speed, not accuracy.
 - **One normalisation factor does not fit all rates**: α = 0.75 costs 0.10 dB at R = 2/3 but 0.48 dB
   at R = 1/3. A likely reason: low rates transmit far more of BG2's extension columns, so many more
-  degree-3 to -6 checks take part, and min-sum over-estimates those less than the degree-8 and -10
-  core checks that α = 0.75 suits. A per-row α would test this; the offset form already avoids it.
+  degree-3 to -6 checks take part, and one factor cannot suit those and the degree-8 and -10 core
+  checks alike. A per-row α would test this; the offset form already avoids it.
 - **Min-sum also needs more iterations** (right panel): at 1.25 dB, BP averages 9.1 iterations,
   offset min-sum 11.4, normalised 12.7, plain min-sum 19.7 of 20. With early termination,
   high-SNR words take 4–5.
+- **20 iterations are a compromise**, see the convergence study below.
 - **Undetected errors exist**: a handful of words (14 in 8.6 × 10⁵ decodings, all in or near the waterfall)
   converged to a *different valid code word*, so the syndrome check passed. A CRC16 at the end of
   the information bits would have caught all 14; see the next section.
+
+**Choosing α and the number of iterations** (`configs/nms_study.yaml`; every decoder on the same code words):
+
+![Loss of normalised min-sum against alpha](docs/figures/nms_alpha.png)
+![Convergence with iterations](docs/figures/nms_convergence.png)
+
+- **The best α depends on the rate**: 0.70 at R = 1/3 and 1/2, 0.75 at R = 2/3 (steps of 0.05), at both
+  error rates. The factor matters most at R = 1/3, where it runs from 0.38 dB of loss (α = 0.70) to 1.10 dB
+  (α = 0.90) at BLER 10⁻². α = 0.75 is a good single choice: within about 0.08 dB of the best at every rate.
+- **Every error rate falls steadily with the iteration limit and flattens out**, but not at 20. Going from 50 to 100
+  iterations is worth less than 0.1 dB for min-sum and 0.03 dB for BP; stopping at 20 costs min-sum
+  0.13–0.30 dB and BP 0.11–0.13 dB. At R = 1/3 min-sum is the slowest: its error rate still drops by 1.4 times
+  from 50 to 100.
+- **Min-sum converges more slowly than BP**, which is part of its loss at a fixed 20 iterations.
+
+**Against Sionna.** NVIDIA Sionna is an independent implementation of 38.212. Same configuration in both:
+1000 payload bits + CRC24A (K' = 1024), BG2, RV0, QPSK over AWGN, 20 layered iterations; each simulator
+runs its own complete chain on the same payloads and noise samples.
+
+![BLER of nrsim and Sionna](docs/figures/bler_vs_sionna.png)
+
+- **The coded bits are identical** in 15 configurations (K' = 40 to 8448, both base graphs, QPSK to 256QAM).
+  `tests/data/` keeps Sionna's output as golden vectors, so CI checks this without Sionna.
+- **The Eb/N0 at BLER 0.1 agrees within 0.004 dB** for all nine rate and decoder pairs (limit: 0.2 dB).
+  The two decoders disagree on at most 20 of 1000 code words at any point; Sionna uses float32 and clips
+  its messages at ±20, nrsim uses float64. Each curve on its own is accurate to about ±0.03 dB (1000 code
+  words per point); the shared noise is what makes the difference this precise.
+- Sionna has no normalised min-sum; its plain min-sum is scaled by 0.75 through its decoder hook.
 
 ## 6. Transport blocks: CRC, segmentation, base graph selection
 
@@ -221,8 +252,8 @@ error pattern alone, not on the data. All CRCs can therefore be judged on the sa
 ## Reproducing everything
 
 ```bash
-nrsim reproduce            # every experiment above with its acceptance check; refreshes docs/figures (~45 min on 4 cores)
-nrsim reproduce --quick    # smoke run of the same, into results/reproduce_quick/ (~7 min)
+nrsim reproduce            # every experiment above with its acceptance check; refreshes docs/figures (~70 min on 4 cores)
+nrsim reproduce --quick    # smoke run of the same, into results/reproduce_quick/ (~9 min)
 ```
 
 `docs/figures.yaml` maps each figure to the experiment that makes it; `docs/summaries.json` holds the
@@ -237,6 +268,14 @@ nrsim run configs/ofdm_fading.yaml --set params.channel.max_doppler_hz=1000
 
 Each run writes `results.csv` (one row per point), `summary.json` (acceptance checks),
 `config_used.yaml` (the exact config, overrides included) and its figures.
+
+The comparison with Sionna is separate, because Sionna needs PyTorch and a newer numpy. Use another
+environment, or open `notebooks/02_sionna_compare.ipynb` in Google Colab:
+
+```bash
+pip install -r validation/requirements-sionna.txt && pip install --no-deps -e .
+python validation/sionna_compare.py -j 0            # ~30 min on 4 cores; --quick for a short run
+```
 
 ## Setup (macOS Intel or Apple silicon, Linux)
 
@@ -283,6 +322,7 @@ src/nrsim/
   config.py, cli.py  YAML configs with --set overrides; the `nrsim` command
 configs/             one YAML per experiment
 docs/                figures, their manifest, and the last acceptance summaries
+validation/          comparison with NVIDIA Sionna (own environment), source of the golden vectors in tests/data/
 notebooks/           exploration; imports nrsim, no simulator logic
 tests/               unit tests per block, regression tests against theory, end-to-end CLI runs
 ```
@@ -319,13 +359,15 @@ tests/               unit tests per block, regression tests against theory, end-
 | `test_receiver.py` | interpolation weights; exactness on flat and linearly varying channels; LS pilot error = N0/\|X\|²; SISO MMSE = ZF after bias removal; biased MMSE has lower MSE; receivers share one link |
 | `test_lmmse.py` | valid correlations; closed forms; measured MSE = predicted MSE when the prior is true; time-filter limits; prior construction; genie < practical < LS on the link |
 | `test_ldpc.py` | lifting sets; BG1 and BG2 table structure (dual-diagonal core, identity extension, shift ranges); K_b / Z_c selection; H from the lifting definition; H·c = 0 for all 51 lifting sizes of both graphs; encoder = independent GF(2) solve; linearity; BP check node = exact parity-check APP; min-sum variants vs. their definition; decoding through puncturing and filler; per-word early stop; BP better than min-sum |
+| `test_sionna_vectors.py` | CRC24A, encoder, rate matching and interleaver equal Sionna's output bit by bit: 15 configurations, both base graphs, Q_m 2–8 |
+| `test_nms_study.py` | a larger iteration limit only continues words that have not converged; the α scan and the convergence study share code words |
 | `test_rate_matching.py` | k0 table for both graphs; limited buffer; bit selection and interleaving equal the spec's loops for rv 0–3, Q_m 1–8, short / full / repeated E; punctured and filler bits never sent; rate recovery is the transpose; repetition and HARQ combining add LLRs |
 | `test_crc.py` | every CRC vs. bit-by-bit long division and published check values; linearity; single errors and bursts up to L always caught; exactly 2^(n−L) of all 2^n error patterns missed |
 | `test_transport.py` | base graph and CRC rules at their boundaries; segmentation and E_r vs. the spec's loops; encoder equals the chain of its parts; noiseless round trips (1–3 blocks, 1–2 layers, QPSK–256QAM, LBRM); a lost block is located; a valid but wrong code word is caught |
 | `test_reproduce.py` | every config and README figure is in the manifest; reproduce runs end to end |
 
 `pytest -m "not slow"` runs in about 30 s and is what CI runs on every push. `pytest` adds the full
-sweeps with their acceptance checks (about 45 minutes on 4 cores; the three coding sweeps dominate).
+sweeps with their acceptance checks (about 70 minutes on 4 cores; the four coding sweeps dominate).
 
 ## Roadmap
 
@@ -335,6 +377,7 @@ sweeps with their acceptance checks (about 45 minutes on 4 cores; the three codi
 - [x] LS and LMMSE channel estimation from DM-RS, ZF / MMSE equalisation, model-mismatch study
 - [x] LDPC BG2 encoder, layered BP / min-sum decoders, rate matching (38.212), finite-blocklength validation
 - [x] CRC, code block segmentation, LDPC BG1 and base graph selection: the DL-SCH coding chain (38.212 §7.2)
+- [x] LDPC chain against NVIDIA Sionna; min-sum factor scan and iteration convergence
 - [ ] Coded PDSCH through OFDM and fading, transport block size (38.214) with LBRM, HARQ
 - [ ] LDPC C++ core and fixed-point study
 - [ ] 2×2 / 4×4 spatial multiplexing: MMSE and K-best / MMSE-SIC
