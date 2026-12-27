@@ -55,6 +55,13 @@ Layered scheduling uses each update within the same iteration and converges in a
 iterations of flooding. Decoding stops per code word as soon as the hard decision satisfies all
 checks (early termination), or after ``max_iter`` iterations.
 
+Three implementations return the same bits, LLRs and iteration counts (``decode(..., backend=...)``):
+    "cpp"      _ldpc_core.cpp, the min-sum family only; the default where it applies
+    "numpy"    this file, every algorithm; one array operation per layer for the whole batch
+    "python"   ldpc_python.py, one check at a time in plain Python; the slow, readable reference
+BP stays in NumPy: its tanh and atanh are library functions whose last bit differs between NumPy and the
+C++ library, so a C++ version could not be compared bit for bit.
+
 LLR convention as everywhere in nrsim: L = ln P(b=0)/P(b=1), hard decision ``L < 0``.
 """
 
@@ -65,7 +72,13 @@ from functools import lru_cache
 
 import numpy as np
 
+from . import ldpc_python
 from .ldpc_tables import BG1, BG1_COLS, BG1_ROWS, BG2, BG2_COLS, BG2_ROWS, LIFTING_SETS
+
+try:
+    from . import _ldpc_core            # built by ``pip install -e .``, see setup.py
+except ImportError:
+    _ldpc_core = None
 
 K_CB = {1: 8448, 2: 3840}  # maximum code block size per base graph (38.212 Section 5.2.2)
 N_SYS_COLS = {1: 22, 2: 10}                                 # systematic columns
@@ -306,16 +319,63 @@ class DecodeResult:
     iterations: np.ndarray    # (B,) iterations used
 
 
-def decode(code: LDPCCode, llr: np.ndarray, max_iter: int = 20, algorithm: str = "nms",
-           alpha: float = 0.75, beta: float = 0.5, early_stop: bool = True) -> DecodeResult:
+def cpp_available() -> bool:
+    """True if the C++ decoder core has been built (``pip install -e . --no-deps`` builds it)."""
+    return _ldpc_core is not None
+
+
+def _min_sum_rule(algorithm: str, alpha: float, beta: float) -> tuple[float, float]:
+    """The (scale, offset) with which |R| = max(scale * min|Q| - offset, 0) is the given variant."""
+    return {"nms": (float(alpha), 0.0), "oms": (1.0, float(beta)), "ms": (1.0, 0.0)}[algorithm]
+
+
+def decode(code: LDPCCode, llr: np.ndarray, max_iter: int = 20, algorithm: str = "nms", alpha: float = 0.75,
+           beta: float = 0.5, early_stop: bool = True, backend: str = "auto") -> DecodeResult:
     """Layered decoding of channel LLRs (B, n_full): 0 for punctured bits, +large for filler.
 
-    ``rate_matching.rate_recover`` produces exactly this input. Internally the code words are the
-    last (contiguous) axis, so gathering a layer's variables copies whole rows.
+    ``rate_matching.rate_recover`` produces exactly this input. ``backend`` only changes the speed, see
+    the module docstring; "auto" is "cpp" for the min-sum family if it has been built, else "numpy".
     """
     llr = np.atleast_2d(np.asarray(llr, dtype=float))
     if llr.shape[1] != code.n_full:
         raise ValueError(f"expected {code.n_full} LLRs per code word, got {llr.shape[1]}")
+    if not np.isfinite(llr).all():
+        raise ValueError(f"LLRs must be finite; a known bit gets +-{KNOWN_LLR:g}")
+    if algorithm not in ("bp", "nms", "oms", "ms"):
+        raise ValueError(f"unknown decoder {algorithm!r}; choose bp, nms, oms or ms")
+    if backend not in ("auto", "cpp", "numpy", "python"):
+        raise ValueError(f"unknown backend {backend!r}; choose auto, cpp, numpy or python")
+    if backend == "auto":
+        backend = "cpp" if algorithm != "bp" and cpp_available() else "numpy"
+    if backend != "numpy" and algorithm == "bp":
+        raise ValueError(f"the {backend} backend has the min-sum family only; use numpy for bp")
+
+    if backend == "numpy":
+        post, valid, iterations = _decode_numpy(code, llr, max_iter, algorithm, alpha, beta, early_stop)
+    elif backend == "python":
+        post, valid, iterations = ldpc_python.decode_min_sum(
+            code, llr, max_iter, *_min_sum_rule(algorithm, alpha, beta), _LLR_CLIP, early_stop)
+    else:
+        if _ldpc_core is None:
+            raise RuntimeError("the C++ decoder core is not built; run: pip install -e . --no-deps")
+        post, valid, iterations = _ldpc_core.decode_min_sum(
+            llr, *_edge_list(code), code.zc, max_iter, *_min_sum_rule(algorithm, alpha, beta), _LLR_CLIP, early_stop)
+    info = (post[:, :code.k_info] < 0).astype(np.uint8)
+    return DecodeResult(info_bits=info, llr=post, valid=valid, iterations=iterations)
+
+
+@lru_cache(maxsize=None)
+def _edge_list(code: LDPCCode) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The base graph for the C++ core: edges ptr[i]..ptr[i+1]-1 of row i, their columns and shifts."""
+    ptr = np.cumsum([0] + [cols.size for cols, _ in code.layers])
+    return tuple(a.astype(np.int32) for a in (ptr, np.concatenate([c for c, _ in code.layers]),
+                                              np.concatenate([p for _, p in code.layers])))
+
+
+def _decode_numpy(code: LDPCCode, llr: np.ndarray, max_iter: int, algorithm: str, alpha: float, beta: float,
+                  early_stop: bool) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Batched layered decoder. Internally the code words are the last (contiguous) axis, so gathering a
+    layer's variables copies whole rows."""
     layer_idx, _, _ = _decoder_tables(code)
     b_total = llr.shape[0]
     post_out = llr.copy()
@@ -323,7 +383,8 @@ def decode(code: LDPCCode, llr: np.ndarray, max_iter: int = 20, algorithm: str =
     valid_out = np.zeros(b_total, dtype=bool)
 
     active = np.arange(b_total)
-    post = np.ascontiguousarray(llr.T)                                  # (n_full, B)
+    # A copy, always: with B = 1 the transpose is contiguous already and would be the caller's own array.
+    post = np.array(llr.T, order="C")                                   # (n_full, B)
     msgs = [np.zeros(idx.shape + (b_total,)) for idx in layer_idx]      # (d, Z_c, B) per layer
     for it in range(1, max_iter + 1):
         for idx, r in zip(layer_idx, msgs):
@@ -347,5 +408,4 @@ def decode(code: LDPCCode, llr: np.ndarray, max_iter: int = 20, algorithm: str =
                 msgs = [np.ascontiguousarray(r[..., keep]) for r in msgs]
             if active.size == 0:
                 break
-    info = (post_out[:, :code.k_info] < 0).astype(np.uint8)
-    return DecodeResult(info_bits=info, llr=post_out, valid=valid_out, iterations=iters_out)
+    return post_out, valid_out, iters_out

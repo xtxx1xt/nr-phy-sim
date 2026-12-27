@@ -4,7 +4,8 @@
 #   cd ~/Desktop/5G/nr-phy-sim && bash setup_mac.sh
 #
 # 1. creates the conda env "nrsim" (Python 3.11, from conda-forge) if it does not exist
-# 2. installs the pinned packages with pip (same versions as CI) and this project in editable mode
+# 2. installs the pinned packages with pip (same versions as CI) and this project in editable mode,
+#    which also compiles the C++ decoder core (needs Apple's command line tools: xcode-select --install)
 # 3. registers the Jupyter kernel "Python (nrsim)"
 # 4. runs the fast test suite and the full AWGN validation
 # 5. makes the first git commit (if this folder is not a git repo yet)

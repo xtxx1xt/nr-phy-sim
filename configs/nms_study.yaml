@@ -1,5 +1,5 @@
 # Normalised min-sum: scan of the factor alpha, and convergence with the number of iterations. BG2, QPSK over AWGN.
-#   nrsim run configs/nms_study.yaml -j 0 --check      full run (~25 min on 4 cores)
+#   nrsim run configs/nms_study.yaml -j 0 --check      full run (~8 min on 4 cores with the C++ core)
 #   nrsim run configs/nms_study.yaml --quick           debugging run
 experiment: nms_study
 seed: 2026

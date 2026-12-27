@@ -1,0 +1,24 @@
+# Day 12: speed of the layered min-sum decoder in plain Python, NumPy and C++, with identical outputs. One core.
+#   nrsim run configs/ldpc_benchmark.yaml --check      full run (~1 min)
+#   nrsim run configs/ldpc_benchmark.yaml --quick      debugging run
+# Speeds belong to the machine and the compiler that measured them: rerun this on yours.
+experiment: ldpc_benchmark
+seed: 2026
+output_dir: results/ldpc_benchmark
+
+params:
+  algorithm: nms
+  alpha: 0.75
+  max_iter: 20               # timed without early termination, so every code word costs the same
+  rate: 0.5                  # QPSK over AWGN
+  numpy_batches: [1, 100]    # code words per call; NumPy needs a batch to spread its overhead
+  repeats: 3                 # the fastest run counts: other load on the machine only ever slows a run down
+  check_words: 100           # code words on which NumPy and C++ must agree, with early termination
+  check_words_python: 2      # and all three
+  min_speedup_vs_numpy: 3.0  # C++ against the best NumPy batch, on every code
+  codes:                     # Eb/N0 in the waterfall: most code words converge, some do not
+    - {bg: 2, k_info: 120, ebn0_db: 2.5}
+    - {bg: 2, k_info: 480, ebn0_db: 1.75}
+    - {bg: 2, k_info: 1024, ebn0_db: 1.5}
+    - {bg: 2, k_info: 3840, ebn0_db: 1.25}
+    - {bg: 1, k_info: 8448, ebn0_db: 1.0}

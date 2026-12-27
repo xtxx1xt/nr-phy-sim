@@ -39,6 +39,8 @@ RX:  bits ← CRC checks ← layered LDPC decoder ← rate recovery ← soft LLR
 | Segmentation, E_r split, concatenation vs. the 38.212 §5.2.2 / §5.4.2.1 loops | exact |
 | BP check node vs. the exact a-posteriori LLR of a parity check (enumeration) | within 10⁻⁹ |
 | Layered BP, K' = 1024, R = 1/3, 1/2, 2/3, QPSK: gap to the finite-blocklength limit at BLER 10⁻² | **0.57–0.62 dB** |
+| C++ min-sum core vs. the NumPy and plain Python decoders: LLRs, bits, iterations, all 51 lifting sizes | **bit-identical** |
+| C++ min-sum core on one CPU core, K' = 120 to 8448 | **5.6–8.5 times as fast as NumPy** at its best batch, 220–350 times plain Python (cloud Xeon); 4.6–11 and 250–520 times on an Intel Mac |
 | Offset min-sum (β = 0.5) vs. BP, same code words | 0.07–0.25 dB (plain min-sum: 1.0 dB at R = 1/2) |
 | CRC24A + LDPC + RV0 rate matching vs. NVIDIA Sionna 2.2.1, 15 configurations, both base graphs | bit-exact |
 | BLER vs. Sionna, same configuration, R = 1/3, 1/2, 2/3 × BP, offset, normalised min-sum: Eb/N0 at BLER 0.1 | within **0.004 dB** |
@@ -171,8 +173,7 @@ independent BI-AWGN uses per symbol, so it applies exactly with n = E coded bits
   at low rate: the gap is flat across rates.
 - **Plain min-sum loses 1.0 dB**: its messages are over-confident. Normalising (α = 0.75) or
   offsetting (β = 0.5) recovers most of it. Offset min-sum is the better hardware choice here:
-  0.25 / 0.14 / 0.07 dB from BP at R = 1/3 / 1/2 / 2/3. Pure numpy, the decoder runs a few hundred
-  code words per second per core; the C++ core on the roadmap is for speed, not accuracy.
+  0.25 / 0.14 / 0.07 dB from BP at R = 1/3 / 1/2 / 2/3.
 - **One normalisation factor does not fit all rates**: α = 0.75 costs 0.10 dB at R = 2/3 but 0.48 dB
   at R = 1/3. A likely reason: low rates transmit far more of BG2's extension columns, so many more
   degree-3 to -6 checks take part, and one factor cannot suit those and the degree-8 and -10 core
@@ -198,6 +199,31 @@ independent BI-AWGN uses per symbol, so it applies exactly with n = E coded bits
   0.13–0.30 dB and BP 0.11–0.13 dB. At R = 1/3 min-sum is the slowest: its error rate still drops by 1.4 times
   from 50 to 100.
 - **Min-sum converges more slowly than BP**, which is part of its loss at a fixed 20 iterations.
+
+**The C++ core.** The min-sum decoder exists three times: in plain Python (one check at a time, easy to read), in
+NumPy (one array operation per layer for a batch of code words) and in C++ behind pybind11. `decode()` uses C++
+whenever it has been built and falls back to NumPy; BP is NumPy only, because the last bit of tanh and atanh
+differs between maths libraries.
+
+![Speed of the three min-sum decoders](docs/figures/ldpc_speed.png)
+
+- **The outputs are bit-identical**: every a-posteriori LLR, compared as raw bytes, for all 51 lifting sizes of both
+  base graphs. The C++ performs the same IEEE operations in the same order; it is compiled with
+  `-ffp-contract=off`, because a fused multiply-add rounds once where NumPy rounds twice, and without `-ffast-math`.
+- **C++ is 5.6–8.5 times as fast as NumPy at its best batch size and 220–350 times as fast as plain Python** (the
+  figure: g++ 13, `-march=native`, one 2.3 GHz Xeon core). The machine was a shared cloud one: three runs of the
+  benchmark gave 5 to 9 times and 220 to 450 times. On an Intel Mac (i7-1068NG7, Apple clang 16, Low Power Mode on) two
+  runs gave 4.6 to 11 times and 250 to 520 times. Rerun `configs/ldpc_benchmark.yaml` for the numbers of yours.
+- **Where the gain comes from.** The arithmetic is the same. C++ finishes one code word before the next, so its data
+  stays in cache; a cyclic shift is two contiguous runs instead of an index array, so the Z_c checks of a layer
+  become SIMD lanes; and there are no temporary arrays.
+- **NumPy needs its batch.** With one code word per call most of its time is call overhead: C++ is then
+  103 times as fast at K' = 120, and 9 times at K' = 8448.
+- **One line of C++ can decide the speed.** On that Mac the first version reached only 2.9 times NumPy at K' = 1024.
+  `cond ? s2[k] : s1[k]` had been compiled into AVX-512 gather instructions, which load each SIMD lane from its own
+  address. Loading both values first and then selecting gives the same bits and about 8 times NumPy.
+- **A whole study gains less than its decoder.** The α scan and convergence study above, repeated with the C++ core, gave
+  exactly the same error counts in 8 minutes instead of 24 (4 cores). What remains is mostly BP, still in NumPy.
 
 **Against Sionna.** NVIDIA Sionna is an independent implementation of 38.212. Same configuration in both:
 1000 payload bits + CRC24A (K' = 1024), BG2, RV0, QPSK over AWGN, 20 layered iterations; each simulator
@@ -282,7 +308,7 @@ good code. Averaged over the same slots as the measurement, the luck of the fade
 ## Reproducing everything
 
 ```bash
-nrsim reproduce            # every experiment above with its acceptance check; refreshes docs/figures (~95 min on 4 cores)
+nrsim reproduce            # every experiment above with its acceptance check; refreshes docs/figures (~80 min on 4 cores)
 nrsim reproduce --quick    # smoke run of the same, into results/reproduce_quick/ (~11 min)
 ```
 
@@ -315,8 +341,20 @@ On macOS with conda installed, `bash setup_mac.sh` does all of the following and
 conda create -n nrsim python=3.11 -y      # or: python3.11 -m venv .venv && source .venv/bin/activate
 conda activate nrsim
 pip install -r requirements.txt           # pinned, same as CI
-pip install -e .                          # editable install, provides the `nrsim` command
-pytest -m "not slow"                      # fast suite, about 30 s
+pip install -e .                          # editable install: the `nrsim` command and the C++ decoder core
+pytest -m "not slow"                      # fast suite, about 1 min
+```
+
+**C++ core.** `pip install -e .` compiles it for this machine and needs a C++17 compiler (macOS:
+`xcode-select --install`; Linux: g++ or clang++). Without one, `NRSIM_NO_CPP=1 pip install -e .` leaves the core
+out: decoding then uses NumPy, slower but with the same results. Run `pip install -e . --no-deps` again after
+editing the `.cpp` file. To check: `python -c "from nrsim.coding import cpp_available; print(cpp_available())"`.
+
+If macOS stops with `fatal error: 'cstddef' file not found`, the C++ headers of the Command Line Tools are incomplete.
+Reinstall the tools, or point the compiler to the copy in the SDK, which is needed for every rebuild:
+
+```bash
+CPLUS_INCLUDE_PATH="$(xcrun --show-sdk-path)/usr/include/c++/v1" pip install -e . --no-deps
 ```
 
 **Jupyter.** `pip install -r requirements-dev.txt`, then
@@ -341,7 +379,8 @@ src/nrsim/
                      exponential / flat / genie priors) channel estimation; ZF and MMSE equalisers
   coding/            38.212 shared-channel coding. crc.py: all CRCs of §5.1; segmentation.py: base graph
                      rule, code blocks, E_r; ldpc.py: BG1 / BG2, lifting, encoder, layered decoder
-                     (BP / normalised / offset / plain min-sum); rate_matching.py: matching and
+                     (BP / normalised / offset / plain min-sum); _ldpc_core.cpp: its C++ min-sum core;
+                     ldpc_python.py: the same in plain Python, as reference; rate_matching.py: matching and
                      recovery; transport.py: the whole DL-SCH chain, payload to coded bits and back
   theory.py          AWGN and Rayleigh BER of Gray QAM; the "gap in dB" metric; BI-AWGN capacity,
                      dispersion and the finite-blocklength normal approximation, in AWGN and over fading channels
@@ -389,6 +428,7 @@ tests/               unit tests per block, regression tests against theory, end-
 | `test_receiver.py` | interpolation weights; exactness on flat and linearly varying channels; LS pilot error = N0/\|X\|²; SISO MMSE = ZF after bias removal; biased MMSE has lower MSE; receivers share one link |
 | `test_lmmse.py` | valid correlations; closed forms; measured MSE = predicted MSE when the prior is true; time-filter limits; prior construction; genie < practical < LS on the link |
 | `test_ldpc.py` | lifting sets; BG1 and BG2 table structure (dual-diagonal core, identity extension, shift ranges); K_b / Z_c selection; H from the lifting definition; H·c = 0 for all 51 lifting sizes of both graphs; encoder = independent GF(2) solve; linearity; BP check node = exact parity-check APP; min-sum variants vs. their definition; decoding through puncturing and filler; per-word early stop; BP better than min-sum |
+| `test_ldpc_backends.py` | plain Python, NumPy and C++ return identical bytes: every min-sum variant, all 51 lifting sizes of both graphs, ties, zeros, saturation, iteration limits; no decoder changes its input; backend choice and fallback; the C++ core refuses indices outside the code; the benchmark's acceptance logic |
 | `test_sionna_vectors.py` | CRC24A, encoder, rate matching and interleaver equal Sionna's output bit by bit: 15 configurations, both base graphs, Q_m 2–8 |
 | `test_nms_study.py` | a larger iteration limit only continues words that have not converged; the α scan and the convergence study share code words |
 | `test_rate_matching.py` | k0 table for both graphs; limited buffer; bit selection and interleaving equal the spec's loops for rv 0–3, Q_m 1–8, short / full / repeated E; punctured and filler bits never sent; rate recovery is the transpose; repetition and HARQ combining add LLRs |
@@ -397,8 +437,8 @@ tests/               unit tests per block, regression tests against theory, end-
 | `test_coded_fading.py` | scrambling sequence; the payload survives the link only with descrambling; every receiver decodes at high SNR and fails at very low SNR, as the reference predicts; the acceptance logic rejects a link that is too good, too lossy or lets an error through |
 | `test_reproduce.py` | every config and README figure is in the manifest; reproduce runs end to end |
 
-`pytest -m "not slow"` runs in about 30 s and is what CI runs on every push. `pytest` adds the full
-sweeps with their acceptance checks (about 95 minutes on 4 cores; the five coding sweeps dominate).
+`pytest -m "not slow"` runs in about a minute and is what CI runs on every push. `pytest` adds the full
+sweeps with their acceptance checks (about 80 minutes on 4 cores; the five coding sweeps dominate).
 
 ## Roadmap
 
@@ -411,7 +451,8 @@ sweeps with their acceptance checks (about 95 minutes on 4 cores; the five codin
 - [x] LDPC chain against NVIDIA Sionna; min-sum factor scan and iteration convergence
 - [x] Coded PDSCH through OFDM and TDL-C fading, against the limit for the channels drawn
 - [ ] Transport block size (38.214) with LBRM, HARQ
-- [ ] LDPC C++ core and fixed-point study
+- [x] LDPC min-sum core in C++ (pybind11), bit-identical to NumPy
+- [ ] Fixed-point LDPC decoder study
 - [ ] 2×2 / 4×4 spatial multiplexing: MMSE and K-best / MMSE-SIC
 - [ ] PSS timing and CFO estimation
 - [ ] Memory-polynomial DPD (EVM / ACLR)
