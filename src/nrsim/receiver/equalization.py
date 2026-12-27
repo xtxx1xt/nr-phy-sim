@@ -8,7 +8,7 @@ MMSE:  z = conj(h) y / (|h|^2 + N0)          -> beta x + noise,  beta = |h|^2 / 
 The MMSE output is *biased* (it shrinks towards 0, which is what minimises E|z - x|^2). A QAM
 demapper needs an unbiased input, so ``mmse`` divides by beta. After that the SISO MMSE output is
 identical to ZF, with the same SINR |h|^2 / N0: for a single stream there is nothing for MMSE to
-trade off. The difference appears with several streams (MIMO, week 2), where ZF inverts the whole
+trade off. The difference appears with several streams (``mimo.py``), where ZF inverts the whole
 channel matrix and amplifies noise, while MMSE balances noise against inter-stream interference.
 
 Both return ``(x_hat, n0_eff)``: the unbiased estimate and the noise variance to give the demapper.

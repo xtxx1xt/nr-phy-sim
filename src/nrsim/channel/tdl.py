@@ -164,7 +164,7 @@ class TDLChannel:
         """Pass a 1-D waveform through this realisation, starting at time t0."""
         x = np.asarray(x)
         if x.ndim != 1:
-            raise ValueError("SISO channel: x must be 1-D (MIMO arrives in week 2)")
+            raise ValueError("SISO channel: x must be 1-D (several antennas: MimoTDLChannel)")
         n = x.size
         gains = self.sample_gains(n, t0)
         nfft = 1 << int(np.ceil(np.log2(n + self.filters.shape[1])))

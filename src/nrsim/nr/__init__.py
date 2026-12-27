@@ -2,9 +2,11 @@
 
 from .dmrs import DmrsConfig
 from .numerology import SC_PER_RB, SYMBOLS_PER_SLOT, Carrier
-from .pdsch import PdschConfig, data_mask, dmrs_grid, extract_data, map_to_grid, n_data_re, scrambling_sequence
+from .pdsch import (PdschConfig, data_mask, dmrs_grid, extract_data, layer_demap, layer_map, map_to_grid, n_data_re,
+                    scrambling_sequence)
 
 __all__ = [
     "Carrier", "DmrsConfig", "PdschConfig", "SC_PER_RB", "SYMBOLS_PER_SLOT",
-    "data_mask", "dmrs_grid", "extract_data", "map_to_grid", "n_data_re", "scrambling_sequence",
+    "data_mask", "dmrs_grid", "extract_data", "layer_demap", "layer_map", "map_to_grid", "n_data_re",
+    "scrambling_sequence",
 ]

@@ -1,0 +1,34 @@
+# Day 14: 2x2 and 4x4 spatial multiplexing, ZF and MMSE detection, 3GPP antenna correlation, soft output.
+#   nrsim run configs/mimo_detection.yaml -j 0 --check      full run
+#   nrsim run configs/mimo_detection.yaml --quick           debugging run
+experiment: mimo_detection
+seed: 2026
+workers: 1
+output_dir: results/mimo_detection
+
+params:
+  mu: 1
+  n_rb: 51
+  start_symbol: 2
+  dmrs:
+    type_a_position: 2
+    additional_position: 1      # DM-RS at l = 2 and 11
+    cdm_groups_without_data: 2  # needed for ports 1002 and 1003 (4 layers)
+  channel: {profile: TDL-C, delay_spread_ns: 100, max_doppler_hz: 10}    # the CP holds it (300 ns does not: ISI at -48 dB)
+  slots: 400                    # per point; every correlation level and detector shares them
+  modulation: QPSK
+  antennas: [[2, 2], [4, 4]]    # [transmit, receive]; as many layers as transmit antennas
+  correlations: [low, medium, high]       # in rising order; 3GPP (alpha gNB, beta UE) = (0, 0), (0.3, 0.9), (0.9, 0.9)
+  snr_db: [0, 5, 10, 15, 20, 25, 30, 35, 40]
+  ber_target: 0.01
+  link_tolerance_db: 0.2        # ZF: measured vs. expected errors for the channels drawn
+  min_errors_for_check: 2000    # 0.2 dB is 4.7 % in BER here, two standard deviations of 1800 errors
+  llr:                          # quality of the soft output
+    antennas: [4, 4]
+    correlation: low
+    modulation: 16QAM
+    snr_db: [0, 5, 10, 15, 20, 25, 30]
+    calibration_snr_db: 20
+  min_errors_calibration: 500   # per |LLR| bin
+  calibration_tolerance: {zf: 0.1, mmse: 0.2}   # relative error of the error rate the LLRs claim, per |LLR| bin;
+                                # ZF output noise is Gaussian, MMSE output contains interference that is not

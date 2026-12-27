@@ -1,7 +1,7 @@
 # nr-phy-sim
 
 A 5G NR physical-layer link-level simulator written to 3GPP TS 38.211 / 38.212 / 38.214 / TR 38.901, with
-MIMO and digital mitigation of RF impairments on the roadmap. Every block is validated
+spatial multiplexing up to 4×4 and digital mitigation of RF impairments on the roadmap. Every block is validated
 against closed-form theory, an independent reference implementation, or its own statistical definition,
 and all of it is reproducible with one command.
 
@@ -50,6 +50,10 @@ RX:  bits ← CRC checks ← layered LDPC decoder ← rate recovery ← soft LLR
 | Transport block BLER vs. 1 − (1 − BLER_CB)^C, 16 points | within 0.8 standard deviations |
 | Coded PDSCH over OFDM and TDL-C, ideal CSI: gap to the limit for the channels drawn at BLER 0.1 | **0.5–0.6 dB** at 10, 100 and 300 ns delay spread |
 | Coded PDSCH, practical LMMSE vs. ideal CSI at BLER 0.1 | 0.02 / 0.10 / 0.23 dB at 10 / 100 / 300 ns (LS: 0.75–0.81 dB) |
+| ZF, 2×2 and 4×4, three correlation levels: measured vs. expected BER for the channels drawn, every point with at least 2000 errors | within **0.09 dB** |
+| Square ZF without correlation vs. the closed form (one Rayleigh link at SNR / N_t), 10⁵ channel matrices | within 6 % in BER |
+| 3GPP 4×4 correlation matrices, medium and high, 4 digits | positive semi-definite with a = 0.00012, not with 0.00011: the constant of the specification |
+| MMSE vs. ZF at BER 10⁻², uncoded QPSK, low correlation | **1.8 dB** better at 2×2, **4.5 dB** at 4×4 |
 
 ## 1. Modulation and the AWGN baseline
 
@@ -336,10 +340,58 @@ good code. Averaged over the same slots as the measurement, the luck of the fade
 - The SNR values carry a statistical error of about ±0.4 dB at 10 ns and ±0.2 dB at 100 and 300 ns (95 %), because
   each depends on the fades drawn. The gaps and losses compare the same slots and are more precise.
 
+## 8. Spatial multiplexing: ZF and MMSE detection
+
+Two or four layers, one per transmit antenna (no precoding), share every resource element: y = H x / √N_t + w. The total
+transmit power is fixed, so each layer gets 1/N_t of it. The receiver knows H and detects every resource element on its own.
+
+- **ZF** inverts the channel: no interference is left, but the noise grows by [(HᴴH)⁻¹]_kk.
+- **MMSE** inverts HᴴH + N0·I: it leaves a little interference and amplifies much less noise.
+
+**Antenna correlation** follows the 3GPP test models (TS 36.101 Annex B.2.3, also used for NR): a Kronecker product of a
+gNB matrix (α) and a UE matrix (β), low (0, 0), medium (0.3, 0.9) and high (0.9, 0.9), applied to every TDL tap. α and
+β are the correlation of the *outermost* antennas. With four antennas the neighbours are at α^(1/9): 0.87 for α = 0.3
+and 0.99 for 0.9.
+
+![BER of ZF and MMSE with antenna correlation](docs/figures/ber_mimo.png)
+
+SNR (dB) needed for a BER of 10⁻², uncoded QPSK, TDL-C at 100 ns:
+
+| | 2×2 low | 2×2 medium | 2×2 high | 4×4 low | 4×4 medium, high |
+|---|---|---|---|---|---|
+| ZF | 19.9 | 27.4 | 34.2 | 22.8 | not reached at 40 dB |
+| MMSE | 18.1 | 25.3 | 31.4 | 18.3 | not reached at 40 dB |
+
+- **MMSE beats ZF at every point**, and the advantage does not vanish at high SNR: averages over fading are made by the
+  badly conditioned channels, where the noise is never negligible.
+- **Correlation costs far more than the choice of detector**: from low to high, 2×2 MMSE loses 13.3 dB.
+- **Square ZF has no diversity.** Its BER falls by one decade per 10 dB for 2×2 and 4×4 alike. Without correlation,
+  doubling the antennas costs ZF 3 dB (half the power per layer), while MMSE needs almost the same SNR for twice the data.
+- **Four layers need four usable directions.** At medium correlation 4×4 is nearly as bad as at high: the UE antennas have the
+  same β = 0.9 in both. Its BER is still 0.074 at 40 dB with MMSE. A real link would send fewer layers.
+- **The 4-digit rounding of the specification matters.** Exact 4×4 matrices have eigenvalues down to 10⁻¹¹; the tabulated ones
+  stop at about 10⁻⁴, and ZF lives on the weakest direction.
+
+![Quality of the soft output](docs/figures/mimo_llr.png)
+
+**Soft output.** Of the bits with |LLR| = L a fraction 1 / (1 + e^L) must be wrong. The right panel is the rate a bitwise
+decoder can extract from the LLRs as they are (4×4, 16QAM, low correlation).
+
+- **ZF LLRs are exact** (within 6 % in every bin): what is left after ZF is Gaussian noise. **MMSE LLRs are slightly
+  too careful**, by up to 18 %: they treat the remaining interference as Gaussian, although it is a sum of a few QAM symbols.
+- **The noise level must be given per stream and resource element.** One average per slot loses 0.07 of 0.48 bit at 10 dB, and
+  it creates confident errors: 1.1 to 1.6 % of the bits with |LLR| between 5 and 10 are wrong at 20 dB, where at most 0.7 % should be.
+- **The MMSE bias must be removed** before demapping. Forgetting it costs 0.03 bit at 10 dB and next to nothing at 30 dB.
+- The same approximation makes the predicted uncoded BER of MMSE up to 16 % too low, mostly at 2×2 with high correlation, where
+  the interference is a single QPSK symbol. ZF agrees with its prediction.
+- Delay spread is 100 ns here because the cyclic prefix holds that channel. At 300 ns the last taps exceed it and
+  leave intersymbol interference at −46 dB, which ZF amplifies like noise: its BER at 40 dB was visibly too high.
+- **Not included**: channel estimation for several layers, precoding, and the LDPC code on top of the layers.
+
 ## Reproducing everything
 
 ```bash
-nrsim reproduce            # every experiment above with its acceptance check; refreshes docs/figures (~90 min on 4 cores)
+nrsim reproduce            # every experiment above with its acceptance check; refreshes docs/figures (~95 min on 4 cores)
 nrsim reproduce --quick    # smoke run of the same, into results/reproduce_quick/ (~12 min)
 ```
 
@@ -401,13 +453,16 @@ src/nrsim/
   nr/numerology.py   carrier: mu, RBs, FFT size, CP length of every symbol (38.211 §4, §5.3.1)
   nr/sequences.py    Gold sequence c(n) (38.211 §5.2.1)
   nr/dmrs.py         PDSCH DM-RS type 1, single symbol, ports 1000-1003 (38.211 §7.4.1.1)
-  nr/pdsch.py        scrambling (38.211 §7.3.1.1); data RE mask and mapping, k first then l (§7.3.1.5)
+  nr/pdsch.py        scrambling (38.211 §7.3.1.1); layer mapping (§7.3.1.3); data RE mask and mapping, k first
+                     then l (§7.3.1.5)
   ofdm.py            CP-OFDM modulation / demodulation with a unitary FFT
   channel/awgn.py    complex AWGN
   channel/tdl.py     TDL-A / TDL-C (38.901 §7.7.2): delay scaling, sum-of-sinusoids Jakes fading,
                      fractional-delay filters, time-varying convolution, ideal CSI
+  channel/mimo.py    N_r × N_t TDL channel with 3GPP antenna correlation (Kronecker model)
   receiver/          LS (frequency / time interpolation) and LMMSE (frequency then time;
-                     exponential / flat / genie priors) channel estimation; ZF and MMSE equalisers
+                     exponential / flat / genie priors) channel estimation; ZF and MMSE equalisers;
+                     mimo.py: ZF and MMSE detection of several layers with per-stream noise levels
   coding/            38.212 shared-channel coding. crc.py: all CRCs of §5.1; segmentation.py: base graph
                      rule, code blocks, E_r; ldpc.py: BG1 / BG2, lifting, encoder, layered decoder
                      (BP / normalised / offset / plain min-sum); _ldpc_core.cpp: its C++ min-sum core, floating
@@ -468,10 +523,11 @@ tests/               unit tests per block, regression tests against theory, end-
 | `test_crc.py` | every CRC vs. bit-by-bit long division and published check values; linearity; single errors and bursts up to L always caught; exactly 2^(n−L) of all 2^n error patterns missed |
 | `test_transport.py` | base graph and CRC rules at their boundaries; segmentation and E_r vs. the spec's loops; encoder equals the chain of its parts; noiseless round trips (1–3 blocks, 1–2 layers, QPSK–256QAM, LBRM); a lost block is located; a valid but wrong code word is caught |
 | `test_coded_fading.py` | scrambling sequence; the payload survives the link only with descrambling; every receiver decodes at high SNR and fails at very low SNR, as the reference predicts; the acceptance logic rejects a link that is too good, too lossy or lets an error through |
+| `test_mimo.py` | correlation matrices vs. their definition, positive semi-definite for all sizes, correction constant of the specification; MIMO TDL equals the SISO channel for one antenna pair, is linear, has the requested correlation; Y = H·X; layer mapping vs. Table 7.3.1.3-1; ZF and MMSE: exact without noise, equal to the one-tap equaliser for one antenna, MMSE equal to the textbook covariance form, reported noise = measured error, unbiased, SINR never below ZF; LLRs equal joint maximum likelihood on an orthogonal channel; square ZF vs. the Rayleigh closed form; the acceptance logic rejects wrong orderings and dishonest LLRs |
 | `test_reproduce.py` | every config and README figure is in the manifest; reproduce runs end to end |
 
 `pytest -m "not slow"` runs in about a minute and is what CI runs on every push. `pytest` adds the full
-sweeps with their acceptance checks (about 90 minutes on 4 cores; the six coding sweeps dominate).
+sweeps with their acceptance checks (about 95 minutes on 4 cores; the six coding sweeps dominate).
 
 ## Roadmap
 
@@ -486,7 +542,8 @@ sweeps with their acceptance checks (about 90 minutes on 4 cores; the six coding
 - [ ] Transport block size (38.214) with LBRM, HARQ
 - [x] LDPC min-sum core in C++ (pybind11), bit-identical to NumPy
 - [x] Fixed-point LDPC decoder study
-- [ ] 2×2 / 4×4 spatial multiplexing: MMSE and K-best / MMSE-SIC
+- [x] 2×2 / 4×4 spatial multiplexing with antenna correlation: ZF and MMSE with soft output
+- [ ] K-best or MMSE-SIC detection, coded BLER
 - [ ] PSS timing and CFO estimation
 - [ ] Memory-polynomial DPD (EVM / ACLR)
 - [ ] Link adaptation with OLLA (38.214)

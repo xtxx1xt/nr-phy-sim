@@ -1,4 +1,4 @@
-"""PDSCH scrambling and resource mapping for one slot and one layer (38.211 Sections 7.3.1.1, 7.3.1.5-7.3.1.6).
+"""PDSCH scrambling, layer and resource mapping for one slot (38.211 Sections 7.3.1.1, 7.3.1.3, 7.3.1.5-7.3.1.6).
 
 The coded bits of code word q are scrambled with a Gold sequence that depends on the user and the cell,
     c_init = n_RNTI 2^15 + q 2^14 + n_ID,
@@ -49,6 +49,21 @@ def scrambling_sequence(length: int, n_rnti: int = 1, n_id: int = 0, codeword: i
     if not 0 <= n_rnti <= 65535 or not 0 <= n_id <= 1023 or codeword not in (0, 1):
         raise ValueError("need n_rnti in 0..65535, n_id in 0..1023 and codeword 0 or 1")
     return gold_sequence((n_rnti << 15) + (codeword << 14) + n_id, length)
+
+
+def layer_map(symbols: np.ndarray, n_layers: int) -> np.ndarray:
+    """One code word onto 1 to 4 layers (Table 7.3.1.3-1): x^(l)(i) = d(v i + l). Returns (n_layers, S)."""
+    d = np.asarray(symbols)
+    if not 1 <= n_layers <= 4:
+        raise ValueError("one code word uses 1 to 4 layers")
+    if d.ndim != 1 or d.size % n_layers:
+        raise ValueError(f"need a 1-D array with a length divisible by {n_layers}, got shape {d.shape}")
+    return d.reshape(-1, n_layers).T
+
+
+def layer_demap(layers: np.ndarray) -> np.ndarray:
+    """Inverse of :func:`layer_map`: (n_layers, S) back to one stream in code word order."""
+    return np.asarray(layers).T.reshape(-1)
 
 
 def data_mask(carrier: Carrier, cfg: PdschConfig) -> np.ndarray:

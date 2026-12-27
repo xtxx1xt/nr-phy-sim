@@ -2162,5 +2162,105 @@
     "undetected": 0,
     "passed": true,
     "elapsed_s": 1320.2
+  },
+  "mimo_detection": {
+    "zf_worst_gap_to_expected_db": -0.085,
+    "zf_worst_point": "2x2 low @ 35 dB",
+    "link_tolerance_db": 0.2,
+    "mmse_worst_gap_to_gaussian_model_db": 1.25,
+    "mmse_worst_point": "2x2 high @ 5 dB",
+    "mmse_never_worse_than_zf": true,
+    "errors_never_fall_with_correlation": true,
+    "smallest_error_ratio_between_levels": [
+      1.0,
+      "4x4 ZF, medium to high @ 0 dB"
+    ],
+    "snr_db_at_ber_0.01": {
+      "2x2": {
+        "low": {
+          "ZF": 19.91,
+          "MMSE": 18.12
+        },
+        "medium": {
+          "ZF": 27.36,
+          "MMSE": 25.32
+        },
+        "high": {
+          "ZF": 34.17,
+          "MMSE": 31.39
+        }
+      },
+      "4x4": {
+        "low": {
+          "ZF": 22.8,
+          "MMSE": 18.26
+        },
+        "medium": {
+          "ZF": null,
+          "MMSE": null
+        },
+        "high": {
+          "ZF": null,
+          "MMSE": null
+        }
+      }
+    },
+    "llr_worst_relative_calibration_error": {
+      "ZF": 0.057,
+      "MMSE": 0.182,
+      "MMSE, bias not removed": 0.527,
+      "MMSE, one noise level per slot": 624.709
+    },
+    "calibration_tolerance": {
+      "zf": 0.1,
+      "mmse": 0.2
+    },
+    "bit_per_coded_bit": {
+      "0 dB": {
+        "ZF": 0.0637,
+        "MMSE": 0.1599,
+        "MMSE, bias not removed": 0.1053,
+        "MMSE, one noise level per slot": 0.1304
+      },
+      "5 dB": {
+        "ZF": 0.1638,
+        "MMSE": 0.3044,
+        "MMSE, bias not removed": 0.2576,
+        "MMSE, one noise level per slot": 0.2558
+      },
+      "10 dB": {
+        "ZF": 0.3385,
+        "MMSE": 0.483,
+        "MMSE, bias not removed": 0.4482,
+        "MMSE, one noise level per slot": 0.4173
+      },
+      "15 dB": {
+        "ZF": 0.5919,
+        "MMSE": 0.6912,
+        "MMSE, bias not removed": 0.6707,
+        "MMSE, one noise level per slot": 0.6081
+      },
+      "20 dB": {
+        "ZF": 0.809,
+        "MMSE": 0.8581,
+        "MMSE, bias not removed": 0.8488,
+        "MMSE, one noise level per slot": 0.7844
+      },
+      "25 dB": {
+        "ZF": 0.9281,
+        "MMSE": 0.947,
+        "MMSE, bias not removed": 0.9436,
+        "MMSE, one noise level per slot": 0.8846
+      },
+      "30 dB": {
+        "ZF": 0.9765,
+        "MMSE": 0.9827,
+        "MMSE, bias not removed": 0.9816,
+        "MMSE, one noise level per slot": 0.9239
+      }
+    },
+    "scaling_mistakes_lose_rate": true,
+    "passed": true,
+    "elapsed_s": 315.5
   }
 }

@@ -1,7 +1,7 @@
 """Registry of runnable experiments: ``experiment:`` in a config picks one."""
 
 from . import awgn_ber, bg_compare, ce_compare, coded_fading, ldpc_awgn, nms_study, ofdm_awgn, ofdm_fading
-from . import fixed_point, ldpc_benchmark, tb_awgn, tdl_channel
+from . import fixed_point, ldpc_benchmark, mimo_detection, tb_awgn, tdl_channel
 
 EXPERIMENTS = {
     "awgn_ber": awgn_ber,
@@ -16,4 +16,5 @@ EXPERIMENTS = {
     "bg_compare": bg_compare,
     "tb_awgn": tb_awgn,
     "coded_fading": coded_fading,
+    "mimo_detection": mimo_detection,
 }
