@@ -62,17 +62,21 @@ Three implementations return the same bits, LLRs and iteration counts (``decode(
 BP stays in NumPy: its tanh and atanh are library functions whose last bit differs between NumPy and the
 C++ library, so a C++ version could not be compared bit for bit.
 
+``decode(..., fixed=FixedPoint(bits, step))`` runs the min-sum family on small integers, as hardware does. The
+number format is described in ``fixed_point.py``; it exists in C++ and NumPy, again with identical results.
+
 LLR convention as everywhere in nrsim: L = ln P(b=0)/P(b=1), hard decision ``L < 0``.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import lru_cache, partial
 
 import numpy as np
 
 from . import ldpc_python
+from .fixed_point import FixedPoint, check_node_fixed, integer_rule
 from .ldpc_tables import BG1, BG1_COLS, BG1_ROWS, BG2, BG2_COLS, BG2_ROWS, LIFTING_SETS
 
 try:
@@ -87,6 +91,7 @@ N_PUNCTURED_COLS = 2       # the first 2 Z_c systematic bits are not transmitted
 KNOWN_LLR = 1e3            # LLR given to filler bits, known zeros (finite, so BP's tanh stays exact)
 _LLR_CLIP = 1e4            # posterior clip, far beyond any channel LLR
 _TANH_EPS = 1e-15          # keeps atanh finite in the BP check node (|R| <= ~35)
+_NOT_BUILT = "the C++ decoder core is not built or out of date; run: pip install -e . --no-deps"
 
 
 def lifting_sizes() -> np.ndarray:
@@ -330,11 +335,13 @@ def _min_sum_rule(algorithm: str, alpha: float, beta: float) -> tuple[float, flo
 
 
 def decode(code: LDPCCode, llr: np.ndarray, max_iter: int = 20, algorithm: str = "nms", alpha: float = 0.75,
-           beta: float = 0.5, early_stop: bool = True, backend: str = "auto") -> DecodeResult:
+           beta: float = 0.5, early_stop: bool = True, backend: str = "auto",
+           fixed: FixedPoint | None = None) -> DecodeResult:
     """Layered decoding of channel LLRs (B, n_full): 0 for punctured bits, +large for filler.
 
     ``rate_matching.rate_recover`` produces exactly this input. ``backend`` only changes the speed, see
     the module docstring; "auto" is "cpp" for the min-sum family if it has been built, else "numpy".
+    ``fixed`` quantises the LLRs and decodes in fixed point; the returned LLRs are integers times ``fixed.step``.
     """
     llr = np.atleast_2d(np.asarray(llr, dtype=float))
     if llr.shape[1] != code.n_full:
@@ -350,14 +357,17 @@ def decode(code: LDPCCode, llr: np.ndarray, max_iter: int = 20, algorithm: str =
     if backend != "numpy" and algorithm == "bp":
         raise ValueError(f"the {backend} backend has the min-sum family only; use numpy for bp")
 
-    if backend == "numpy":
-        post, valid, iterations = _decode_numpy(code, llr, max_iter, algorithm, alpha, beta, early_stop)
+    if fixed is not None:
+        post, valid, iterations = _decode_fixed(code, llr, max_iter, algorithm, alpha, beta, early_stop, backend, fixed)
+    elif backend == "numpy":
+        check = partial(check_node, algorithm=algorithm, alpha=alpha, beta=beta)
+        post, valid, iterations = _decode_numpy(code, llr, max_iter, check, _LLR_CLIP, early_stop)
     elif backend == "python":
         post, valid, iterations = ldpc_python.decode_min_sum(
             code, llr, max_iter, *_min_sum_rule(algorithm, alpha, beta), _LLR_CLIP, early_stop)
     else:
         if _ldpc_core is None:
-            raise RuntimeError("the C++ decoder core is not built; run: pip install -e . --no-deps")
+            raise RuntimeError(_NOT_BUILT)
         post, valid, iterations = _ldpc_core.decode_min_sum(
             llr, *_edge_list(code), code.zc, max_iter, *_min_sum_rule(algorithm, alpha, beta), _LLR_CLIP, early_stop)
     info = (post[:, :code.k_info] < 0).astype(np.uint8)
@@ -372,9 +382,28 @@ def _edge_list(code: LDPCCode) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
                                               np.concatenate([p for _, p in code.layers])))
 
 
-def _decode_numpy(code: LDPCCode, llr: np.ndarray, max_iter: int, algorithm: str, alpha: float, beta: float,
-                  early_stop: bool) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Batched layered decoder. Internally the code words are the last (contiguous) axis, so gathering a
+def _decode_fixed(code: LDPCCode, llr: np.ndarray, max_iter: int, algorithm: str, alpha: float, beta: float,
+                  early_stop: bool, backend: str, fixed: FixedPoint) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    if algorithm == "bp" or backend == "python":
+        raise ValueError("fixed point exists for the min-sum family, in the cpp and numpy backends")
+    alpha16, offset = integer_rule(algorithm, alpha, beta, fixed.step)
+    x = fixed.quantize(llr, fixed.channel_limit(alpha16, offset))
+    x[:, code.filler_slice] = fixed.post_max                            # known zeros
+    if backend == "cpp":
+        if not hasattr(_ldpc_core, "decode_fixed"):                     # missing, or an older build
+            raise RuntimeError(_NOT_BUILT)
+        post, valid, iterations = _ldpc_core.decode_fixed(
+            x, *_edge_list(code), code.zc, max_iter, alpha16, offset, fixed.msg_max, fixed.post_max, early_stop)
+    else:
+        check = partial(check_node_fixed, alpha16=alpha16, offset=offset, msg_max=fixed.msg_max)
+        post, valid, iterations = _decode_numpy(code, x, max_iter, check, fixed.post_max, early_stop)
+    return post * fixed.step, valid, iterations
+
+
+def _decode_numpy(code: LDPCCode, llr: np.ndarray, max_iter: int, check, clip, early_stop: bool,
+                  ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Batched layered decoder, floating or fixed point: ``check`` maps the inputs of a layer to its messages and
+    ``clip`` bounds the posteriors. Internally the code words are the last (contiguous) axis, so gathering a
     layer's variables copies whole rows."""
     layer_idx, _, _ = _decoder_tables(code)
     b_total = llr.shape[0]
@@ -385,12 +414,12 @@ def _decode_numpy(code: LDPCCode, llr: np.ndarray, max_iter: int, algorithm: str
     active = np.arange(b_total)
     # A copy, always: with B = 1 the transpose is contiguous already and would be the caller's own array.
     post = np.array(llr.T, order="C")                                   # (n_full, B)
-    msgs = [np.zeros(idx.shape + (b_total,)) for idx in layer_idx]      # (d, Z_c, B) per layer
+    msgs = [np.zeros(idx.shape + (b_total,), llr.dtype) for idx in layer_idx]   # (d, Z_c, B) per layer
     for it in range(1, max_iter + 1):
         for idx, r in zip(layer_idx, msgs):
             q = post[idx] - r
-            r_new = check_node(q, algorithm, alpha, beta)
-            post[idx] = np.clip(q + r_new, -_LLR_CLIP, _LLR_CLIP)
+            r_new = check(q)
+            post[idx] = np.clip(q + r_new, -clip, clip)
             r[...] = r_new
         if early_stop or it == max_iter:
             hard = post < 0

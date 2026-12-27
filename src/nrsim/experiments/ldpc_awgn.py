@@ -29,7 +29,7 @@ from pathlib import Path
 import numpy as np
 
 from ..channel import awgn
-from ..coding import crc_check, decode, encode, ldpc_code, rate_match, rate_recover
+from ..coding import FixedPoint, crc_check, decode, encode, ldpc_code, rate_match, rate_recover
 from ..modulation import bits_per_symbol, demodulate, modulate
 from ..plotting import INK, INK_2, save, series_color
 from ..results import write_csv
@@ -85,6 +85,7 @@ def trial(params: dict, ebn0_db: float, rng: np.random.Generator) -> dict:
     out = {}
     for i, (name, spec) in enumerate(params["decoders"].items()):
         res = decode(code, dec_in, max_iter=int(spec.get("max_iter", params.get("max_iter", 20))),
+                     fixed=FixedPoint(**spec["fixed"]) if spec.get("fixed") else None,
                      **{k: spec[k] for k in ("algorithm", "alpha", "beta") if k in spec})
         wrong = res.info_bits != bits
         blk = wrong.any(axis=1)

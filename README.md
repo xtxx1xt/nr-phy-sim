@@ -41,6 +41,7 @@ RX:  bits ← CRC checks ← layered LDPC decoder ← rate recovery ← soft LLR
 | Layered BP, K' = 1024, R = 1/3, 1/2, 2/3, QPSK: gap to the finite-blocklength limit at BLER 10⁻² | **0.57–0.62 dB** |
 | C++ min-sum core vs. the NumPy and plain Python decoders: LLRs, bits, iterations, all 51 lifting sizes | **bit-identical** |
 | C++ min-sum core on one CPU core, K' = 120 to 8448 | **5.6–8.5 times as fast as NumPy** at its best batch, 220–350 times plain Python (cloud Xeon); 4.6–11 and 250–520 times on an Intel Mac |
+| Fixed-point min-sum with 6-bit LLRs vs. floating point, same iterations (5, 10, 20), R = 1/3, 1/2, 2/3, BLER 0.1 and 0.01 | within **0.04 dB** (5 bits, offset rule: 0.08 dB) |
 | Offset min-sum (β = 0.5) vs. BP, same code words | 0.07–0.25 dB (plain min-sum: 1.0 dB at R = 1/2) |
 | CRC24A + LDPC + RV0 rate matching vs. NVIDIA Sionna 2.2.1, 15 configurations, both base graphs | bit-exact |
 | BLER vs. Sionna, same configuration, R = 1/3, 1/2, 2/3 × BP, offset, normalised min-sum: Eb/N0 at BLER 0.1 | within **0.004 dB** |
@@ -225,6 +226,36 @@ differs between maths libraries.
 - **A whole study gains less than its decoder.** The α scan and convergence study above, repeated with the C++ core, gave
   exactly the same error counts in 8 minutes instead of 24 (4 cores). What remains is mostly BP, still in NumPy.
 
+**Fixed point.** A chip stores an LLR in a few bits, not in 64. `decode(..., fixed=FixedPoint(bits, step))` runs the same
+layered min-sum on integers: channel LLRs and messages of 4, 5, 6 or 8 bits, posteriors 2 bits wider. The step, the
+LLR one integer stands for, is chosen in a separate scan, one per width for all rates (`configs/fixed_point.yaml`).
+
+![BLER of the fixed-point decoders](docs/figures/fixed_point_bler.png)
+![Loss against bits and iterations](docs/figures/fixed_point_loss.png)
+
+- **6 bits are enough**: within 0.04 dB of floating point with the same number of iterations, for both algorithms, all three
+  rates, 5, 10 and 20 iterations, at BLER 0.1 and 0.01. 8 bits gain nothing measurable on top.
+- **Iterations cost more than bits.** Stopping at 10 instead of 20 loses 0.26–0.41 dB in floating point already, stopping
+  at 5 about 1.0–1.5 dB. With 6 bits and 10 iterations the total is 0.27–0.43 dB, nearly all of it from the iterations.
+- **5 bits** cost up to 0.08 dB with the offset rule and up to 0.18 dB with the normalised one. The offset is one whole step
+  here (β = step = 0.5), so it needs no rounding.
+- **4 bits** cost 0.25–0.83 dB, and the curves flatten between BLER 10⁻² and 10⁻³: more SNR hardly helps.
+
+![Choosing the step](docs/figures/fixed_point_step.png)
+
+- **A width means nothing without its step.** Too small a step saturates the LLRs, too large a one erases the small
+  ones: at 5 bits a factor of two either way multiplies the block errors by 3 to 115. The bump of the offset rule at
+  0.35 is the rounding of β: one step is 0.35 there, not 0.5.
+- **Posteriors need the 2 extra bits.** A third changes nothing. With one, offset min-sum makes up to 6 times as many
+  block errors; with none, nearly every block fails at 4 and 5 bits: a clipped posterior minus an old message can change sign.
+- **Channel LLRs must stay below the largest message.** With 4 bits and α = 0.75 no message exceeds 5 steps, so a parity
+  bit received as −7 with a single check can never be corrected, and the syndrome never clears: decoding ran 9.1 to 10.0
+  of 10 iterations (offset rule, at the points of the step scan) instead of 8.0 to 8.4. The decoder therefore clips
+  channel LLRs one step below the largest message. This has a price at 4 bits, up to 2.6 times the block errors at
+  those points, and is almost free from 5 bits on (offset) or 6 bits on (normalised). `llr_max` overrides it.
+- These are QPSK over AWGN results for K' = 1024 with 10⁴ code words per point: they say nothing about error floors
+  below 10⁻³.
+
 **Against Sionna.** NVIDIA Sionna is an independent implementation of 38.212. Same configuration in both:
 1000 payload bits + CRC24A (K' = 1024), BG2, RV0, QPSK over AWGN, 20 layered iterations; each simulator
 runs its own complete chain on the same payloads and noise samples.
@@ -308,8 +339,8 @@ good code. Averaged over the same slots as the measurement, the luck of the fade
 ## Reproducing everything
 
 ```bash
-nrsim reproduce            # every experiment above with its acceptance check; refreshes docs/figures (~80 min on 4 cores)
-nrsim reproduce --quick    # smoke run of the same, into results/reproduce_quick/ (~11 min)
+nrsim reproduce            # every experiment above with its acceptance check; refreshes docs/figures (~90 min on 4 cores)
+nrsim reproduce --quick    # smoke run of the same, into results/reproduce_quick/ (~12 min)
 ```
 
 `docs/figures.yaml` maps each figure to the experiment that makes it; `docs/summaries.json` holds the
@@ -379,9 +410,10 @@ src/nrsim/
                      exponential / flat / genie priors) channel estimation; ZF and MMSE equalisers
   coding/            38.212 shared-channel coding. crc.py: all CRCs of §5.1; segmentation.py: base graph
                      rule, code blocks, E_r; ldpc.py: BG1 / BG2, lifting, encoder, layered decoder
-                     (BP / normalised / offset / plain min-sum); _ldpc_core.cpp: its C++ min-sum core;
-                     ldpc_python.py: the same in plain Python, as reference; rate_matching.py: matching and
-                     recovery; transport.py: the whole DL-SCH chain, payload to coded bits and back
+                     (BP / normalised / offset / plain min-sum); _ldpc_core.cpp: its C++ min-sum core, floating
+                     and fixed point; fixed_point.py: the number format; ldpc_python.py: min-sum in plain Python,
+                     as reference; rate_matching.py: matching and recovery; transport.py: the whole DL-SCH chain,
+                     payload to coded bits and back
   theory.py          AWGN and Rayleigh BER of Gray QAM; the "gap in dB" metric; BI-AWGN capacity,
                      dispersion and the finite-blocklength normal approximation, in AWGN and over fading channels
   metrics.py         EVM, NMSE
@@ -429,6 +461,7 @@ tests/               unit tests per block, regression tests against theory, end-
 | `test_lmmse.py` | valid correlations; closed forms; measured MSE = predicted MSE when the prior is true; time-filter limits; prior construction; genie < practical < LS on the link |
 | `test_ldpc.py` | lifting sets; BG1 and BG2 table structure (dual-diagonal core, identity extension, shift ranges); K_b / Z_c selection; H from the lifting definition; H·c = 0 for all 51 lifting sizes of both graphs; encoder = independent GF(2) solve; linearity; BP check node = exact parity-check APP; min-sum variants vs. their definition; decoding through puncturing and filler; per-word early stop; BP better than min-sum |
 | `test_ldpc_backends.py` | plain Python, NumPy and C++ return identical bytes: every min-sum variant, all 51 lifting sizes of both graphs, ties, zeros, saturation, iteration limits; no decoder changes its input; backend choice and fallback; the C++ core refuses indices outside the code; the benchmark's acceptance logic |
+| `test_fixed_point.py` | number format; integer check node = its definition in exact fractions; equals the floating-point decoder when nothing is rounded or saturated; a wrong parity bit in a single check is corrected; C++ = NumPy for seven formats, every variant and all 51 lifting sizes; formats that could overflow are refused; step choice, loss table and acceptance logic of the study |
 | `test_sionna_vectors.py` | CRC24A, encoder, rate matching and interleaver equal Sionna's output bit by bit: 15 configurations, both base graphs, Q_m 2–8 |
 | `test_nms_study.py` | a larger iteration limit only continues words that have not converged; the α scan and the convergence study share code words |
 | `test_rate_matching.py` | k0 table for both graphs; limited buffer; bit selection and interleaving equal the spec's loops for rv 0–3, Q_m 1–8, short / full / repeated E; punctured and filler bits never sent; rate recovery is the transpose; repetition and HARQ combining add LLRs |
@@ -438,7 +471,7 @@ tests/               unit tests per block, regression tests against theory, end-
 | `test_reproduce.py` | every config and README figure is in the manifest; reproduce runs end to end |
 
 `pytest -m "not slow"` runs in about a minute and is what CI runs on every push. `pytest` adds the full
-sweeps with their acceptance checks (about 80 minutes on 4 cores; the five coding sweeps dominate).
+sweeps with their acceptance checks (about 90 minutes on 4 cores; the six coding sweeps dominate).
 
 ## Roadmap
 
@@ -452,7 +485,7 @@ sweeps with their acceptance checks (about 80 minutes on 4 cores; the five codin
 - [x] Coded PDSCH through OFDM and TDL-C fading, against the limit for the channels drawn
 - [ ] Transport block size (38.214) with LBRM, HARQ
 - [x] LDPC min-sum core in C++ (pybind11), bit-identical to NumPy
-- [ ] Fixed-point LDPC decoder study
+- [x] Fixed-point LDPC decoder study
 - [ ] 2×2 / 4×4 spatial multiplexing: MMSE and K-best / MMSE-SIC
 - [ ] PSS timing and CFO estimation
 - [ ] Memory-polynomial DPD (EVM / ACLR)

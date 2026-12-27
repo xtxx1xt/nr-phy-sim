@@ -1,0 +1,51 @@
+# Fixed-point min-sum decoding: LLR width x iteration limit. BG2, QPSK over AWGN.
+#   nrsim run configs/fixed_point.yaml -j 0 --check      full run (~11 min on 4 cores with the C++ core)
+#   nrsim run configs/fixed_point.yaml --quick           debugging run
+experiment: fixed_point
+seed: 2026
+workers: 1
+output_dir: results/fixed_point
+
+stop:                      # of the BLER curves
+  target_errors: 300       # block errors of the first decoder: floating point, most iterations
+  max_trials: 100          # x 100 code words
+  min_trials: 5
+
+params:
+  modulation: QPSK
+  codewords_per_trial: 100
+  bler_targets: [0.1, 0.01]
+  # At BLER 0.01 the point above the target has 100 errors or more. The one below may have few, but only when the
+  # crossing lies next to the point above, where the interpolation hardly depends on it.
+  min_errors_for_check: 4
+  iterations: [5, 10, 20]
+  extra_bits: 2            # posteriors have this many bits more than messages
+  algorithms:
+    - {name: "normalised, α = 0.75", algorithm: nms, alpha: 0.75}
+    - {name: "offset, β = 0.5", algorithm: oms, beta: 0.5}
+  steps:                   # width in bits: candidates for the LLR of one step. One step per width serves all rates.
+    4: [0.35, 0.5, 0.6, 0.7, 0.85, 1.0]
+    5: [0.18, 0.25, 0.35, 0.5, 0.7, 1.0]
+    6: [0.0625, 0.125, 0.18, 0.25, 0.35, 0.5, 0.7]
+    8: [0.03125, 0.0625, 0.125, 0.25, 0.5]
+  step_scan:
+    iterations: 10         # one Eb/N0 per code (step_scan_ebn0_db), other code words than the BLER curves
+    trials: 40             # x 100 code words per code
+    extra_bits: [0, 1, 2, 3]   # posterior width, scanned at the chosen steps
+  max_loss_db: {6: 0.1, 8: 0.05}   # largest loss against floating point with the same iteration limit
+  codes:                   # K' information bits, E transmitted bits
+    - name: "K'=1024, R=1/3"
+      k_info: 1024
+      e: 3072
+      ebn0_db: [0.5, 0.75, 1.0, 1.125, 1.25, 1.375, 1.5, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0, 3.25]
+      step_scan_ebn0_db: 1.375
+    - name: "K'=1024, R=1/2"
+      k_info: 1024
+      e: 2048
+      ebn0_db: [1.0, 1.25, 1.5, 1.625, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0, 3.25, 3.5]
+      step_scan_ebn0_db: 1.875
+    - name: "K'=1024, R=2/3"
+      k_info: 1024
+      e: 1536
+      ebn0_db: [1.75, 2.0, 2.25, 2.5, 2.75, 3.0, 3.25, 3.5, 3.75, 4.0, 4.25]
+      step_scan_ebn0_db: 2.5
