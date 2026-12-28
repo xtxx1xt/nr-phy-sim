@@ -10,7 +10,7 @@ TX:  bits → CRC, segmentation, LDPC, rate matching (38.212) → QAM (38.211 §
                                                                                                                                  ↓
                                                                        TDL-A / TDL-C fading, Jakes Doppler (38.901 §7.7.2)
                                                                                                                                  ↓  + AWGN
-RX:  bits ← CRC checks ← layered LDPC decoder ← rate recovery ← soft LLR demapper ← ZF / MMSE ← LS / LMMSE estimation ← OFDM demod.
+RX:  bits ← CRC checks ← layered LDPC decoder ← rate recovery ← soft LLR demapper ← ZF / MMSE / K-best ← LS / LMMSE estimation ← OFDM demod.
 ```
 
 ## Key results
@@ -54,6 +54,9 @@ RX:  bits ← CRC checks ← layered LDPC decoder ← rate recovery ← soft LLR
 | Square ZF without correlation vs. the closed form (one Rayleigh link at SNR / N_t), 10⁵ channel matrices | within 6 % in BER |
 | 3GPP 4×4 correlation matrices, medium and high, 4 digits | positive semi-definite with a = 0.00012, not with 0.00011: the constant of the specification |
 | MMSE vs. ZF at BER 10⁻², uncoded QPSK, low correlation | **1.8 dB** better at 2×2, **4.5 dB** at 4×4 |
+| K-best with K at its maximum vs. exhaustive maximum likelihood (QPSK 4×4, 16QAM and 64QAM 2×2), LLRs | within 10⁻⁹ |
+| K-best vs. NVIDIA Sionna's detector with the same column order, LLRs, K = 4 to 256 | within 10⁻⁹ |
+| K-best (K = 16) vs. MMSE, 16QAM, 4×4, low correlation, transport block BLER 0.1 | **2.6 dB** better at R = 0.64, 0.7 dB at R = 0.48 |
 
 ## 1. Modulation and the AWGN baseline
 
@@ -386,13 +389,67 @@ decoder can extract from the LLRs as they are (4×4, 16QAM, low correlation).
   the interference is a single QPSK symbol. ZF agrees with its prediction.
 - Delay spread is 100 ns here because the cyclic prefix holds that channel. At 300 ns the last taps exceed it and
   leave intersymbol interference at −46 dB, which ZF amplifies like noise: its BER at 40 dB was visibly too high.
-- **Not included**: channel estimation for several layers, precoding, and the LDPC code on top of the layers.
+- **Not included**: channel estimation for several layers and precoding. The LDPC code follows in section 9.
+
+## 9. Beyond linear detection: soft-output K-best
+
+ZF and MMSE treat the other layers as noise. The maximum-likelihood detector uses what they are, QAM symbols, but would have
+to compare 16⁴ = 65,536 candidates per resource element for 4×4 16QAM. K-best searches the same metric in a tree: after a QR
+decomposition the metric builds up one real dimension at a time (8 levels with 4 branches each), and only the K best partial
+vectors survive a level. The survivors are the list from which max-log LLRs are computed. K = 1 is successive interference
+cancellation with hard decisions; K = 64 is the full search for 2×2.
+
+![BLER of K-best and MMSE](docs/figures/bler_kbest.png)
+
+One transport block over all layers, 16QAM, MCS 13 (R = 0.48) or 16 (R = 0.64), TDL-C at 100 ns and 3 km/h, ideal CSI, 20
+iterations of normalised min-sum. All detectors decode the same slots. SNR gain over MMSE at a BLER of 0.1:
+
+| | MMSE needs | K = 1 | K = 2 | K = 4 | K = 8 | K = 16 | K = 64 |
+|---|---|---|---|---|---|---|---|
+| 4×4 low, R = 0.48 | 12.9 dB | −3.0 | −1.3 | −0.3 | 0.4 | 0.7 | 0.8 |
+| 4×4 low, R = 0.64 | 17.3 dB | −1.5 | 0.7 | 1.9 | 2.5 | 2.6 | 2.6 |
+| 2×2 low, R = 0.64 | 16.0 dB | −2.8 | −0.7 | 0.7 | 0.9 | 0.9 | 0.9 |
+| 2×2 medium, R = 0.64 | 23.6 dB | −2.7 | 1.0 | 3.5 | 4.8 | 4.8 | 4.8 |
+
+- **The gain grows with the code rate and with the antenna correlation.** At a low rate the link works at a low SNR, where noise
+  outweighs interference and MMSE is close to optimal. A higher rate or correlated antennas leave more interference.
+- **K = 8 is enough at R = 0.64**, within 0.1 dB of K = 64. At R = 0.48 it still loses 0.4 dB, and K = 16 loses 0.1 dB.
+- **A short list is worse than MMSE.** With K = 1 most bits have no counter-hypothesis, and the decoder is told only that they
+  are reliable, not how reliable.
+- **Accuracy.** Each point has at most 500 slots. Repeating the sweep with other random numbers moved the gains by up to 0.3 dB at
+  4×4 and 0.5 dB at 2×2. The order of the detectors is much more certain, since they share the slots.
+- MMSE is not held back by its max-log LLRs: log-MAP LLRs gave the same 25 block errors in 200 slots (4×4, R = 0.64, 17 dB).
+
+![Gain against complexity](docs/figures/kbest_tradeoff.png)
+
+**Complexity**, counted per received vector for 4×4 (the matrix decomposition, once per channel estimate, is not included in
+either detector):
+
+| | MMSE | K = 1 | K = 2 | K = 4 | K = 8 | K = 16 | K = 64 |
+|---|---|---|---|---|---|---|---|
+| Tree nodes evaluated | – | 32 | 60 | 116 | 212 | 404 | 1364 |
+| Real multiplications | 128 | 156 | 212 | 324 | 528 | 936 | 3096 |
+
+K = 8 costs 4 times the multiplications of MMSE and K = 16 costs 7 times. Sorting is not counted, and it is a large part of
+K-best hardware.
+
+![Design of the detector](docs/figures/kbest_design.png)
+
+- **Preprocessing replaces survivors** (left; 4×4, R = 0.64, 15 dB, 400 slots). Sorted QR of the MMSE-extended channel [H; √N0·I]
+  reaches with K = 8 the BLER that plain QR needs K = 16 for. It finds the maximum-likelihood vector in 99.5 % of the resource
+  elements with K = 8, plain QR in 94.9 %.
+- **The clipping level matters as much as K** (right). It is the LLR given to every bit on which all candidates agree. With K = 4
+  a level of 40 instead of 5 raises BLER from 0.19 to 0.66, no better than MMSE: rare wrong bits become confident ones.
+  With K = 64 the level does not matter from 5 upwards. All results above use 5.
+- **Sionna 2.2.1** has a scaling error in the real-valued mode of its K-best detector: 16QAM amplitudes are too small by √(3/4).
+  `validation/sionna_kbest.py` corrects it before comparing; Sionna's complex mode is not affected and confirms the correction.
+- **Not included**: MMSE-SIC with decoder feedback, channel estimation for several layers, a C++ version of the search.
 
 ## Reproducing everything
 
 ```bash
-nrsim reproduce            # every experiment above with its acceptance check; refreshes docs/figures (~95 min on 4 cores)
-nrsim reproduce --quick    # smoke run of the same, into results/reproduce_quick/ (~12 min)
+nrsim reproduce            # every experiment above with its acceptance check; refreshes docs/figures (~155 min on 4 cores)
+nrsim reproduce --quick    # smoke run of the same, into results/reproduce_quick/ (~17 min)
 ```
 
 `docs/figures.yaml` maps each figure to the experiment that makes it; `docs/summaries.json` holds the
@@ -414,6 +471,7 @@ environment, or open `notebooks/02_sionna_compare.ipynb` in Google Colab:
 ```bash
 pip install -r validation/requirements-sionna.txt && pip install --no-deps -e .
 python validation/sionna_compare.py -j 0            # ~30 min on 4 cores; --quick for a short run
+python validation/sionna_kbest.py                   # K-best golden vectors, a few seconds
 ```
 
 ## Setup (macOS Intel or Apple silicon, Linux)
@@ -462,7 +520,8 @@ src/nrsim/
   channel/mimo.py    N_r × N_t TDL channel with 3GPP antenna correlation (Kronecker model)
   receiver/          LS (frequency / time interpolation) and LMMSE (frequency then time;
                      exponential / flat / genie priors) channel estimation; ZF and MMSE equalisers;
-                     mimo.py: ZF and MMSE detection of several layers with per-stream noise levels
+                     mimo.py: ZF and MMSE detection of several layers with per-stream noise levels;
+                     kbest.py: soft-output K-best detection, sorted MMSE-QR, complexity counts
   coding/            38.212 shared-channel coding. crc.py: all CRCs of §5.1; segmentation.py: base graph
                      rule, code blocks, E_r; ldpc.py: BG1 / BG2, lifting, encoder, layered decoder
                      (BP / normalised / offset / plain min-sum); _ldpc_core.cpp: its C++ min-sum core, floating
@@ -478,7 +537,7 @@ src/nrsim/
   config.py, cli.py  YAML configs with --set overrides; the `nrsim` command
 configs/             one YAML per experiment
 docs/                figures, their manifest, and the last acceptance summaries
-validation/          comparison with NVIDIA Sionna (own environment), source of the golden vectors in tests/data/
+validation/          comparisons with NVIDIA Sionna (own environment), source of the golden vectors in tests/data/
 notebooks/           exploration; imports nrsim, no simulator logic
 tests/               unit tests per block, regression tests against theory, end-to-end CLI runs
 ```
@@ -524,10 +583,11 @@ tests/               unit tests per block, regression tests against theory, end-
 | `test_transport.py` | base graph and CRC rules at their boundaries; segmentation and E_r vs. the spec's loops; encoder equals the chain of its parts; noiseless round trips (1–3 blocks, 1–2 layers, QPSK–256QAM, LBRM); a lost block is located; a valid but wrong code word is caught |
 | `test_coded_fading.py` | scrambling sequence; the payload survives the link only with descrambling; every receiver decodes at high SNR and fails at very low SNR, as the reference predicts; the acceptance logic rejects a link that is too good, too lossy or lets an error through |
 | `test_mimo.py` | correlation matrices vs. their definition, positive semi-definite for all sizes, correction constant of the specification; MIMO TDL equals the SISO channel for one antenna pair, is linear, has the requested correlation; Y = H·X; layer mapping vs. Table 7.3.1.3-1; ZF and MMSE: exact without noise, equal to the one-tap equaliser for one antenna, MMSE equal to the textbook covariance form, reported noise = measured error, unbiased, SINR never below ZF; LLRs equal joint maximum likelihood on an orthogonal channel; square ZF vs. the Rayleigh closed form; the acceptance logic rejects wrong orderings and dishonest LLRs |
+| `test_kbest.py` | QR factors of the extended channel; sorting rule; full search equals exhaustive maximum likelihood (QPSK 4×4, 16QAM and 64QAM 2×2) with every preprocessing; LLRs equal Sionna's K-best (5 cases, K = 4 to 256); one survivor = successive cancellation; one stream = the scalar demapper; clipping of missing counter-hypotheses; complexity counts by hand; the coded link; the acceptance logic rejects a K-best that loses to MMSE, a gain that falls with K or an undetected error |
 | `test_reproduce.py` | every config and README figure is in the manifest; reproduce runs end to end |
 
 `pytest -m "not slow"` runs in about a minute and is what CI runs on every push. `pytest` adds the full
-sweeps with their acceptance checks (about 95 minutes on 4 cores; the six coding sweeps dominate).
+sweeps with their acceptance checks (about 155 minutes on 4 cores; the seven coded sweeps dominate).
 
 ## Roadmap
 
@@ -543,7 +603,7 @@ sweeps with their acceptance checks (about 95 minutes on 4 cores; the six coding
 - [x] LDPC min-sum core in C++ (pybind11), bit-identical to NumPy
 - [x] Fixed-point LDPC decoder study
 - [x] 2×2 / 4×4 spatial multiplexing with antenna correlation: ZF and MMSE with soft output
-- [ ] K-best or MMSE-SIC detection, coded BLER
+- [x] Soft-output K-best detection, coded BLER against MMSE, complexity against K
 - [ ] PSS timing and CFO estimation
 - [ ] Memory-polynomial DPD (EVM / ACLR)
 - [ ] Link adaptation with OLLA (38.214)

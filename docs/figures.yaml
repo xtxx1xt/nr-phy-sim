@@ -1,5 +1,5 @@
 # Which experiment produces which figure in the README.
-#   nrsim reproduce            run every experiment with --check, refresh docs/figures/ (~95 min on 4 cores)
+#   nrsim reproduce            run every experiment with --check, refresh docs/figures/ (~155 min on 4 cores)
 #   nrsim reproduce --quick    fast smoke run into results/reproduce_quick/, docs/ untouched
 # Paths: configs are relative to the project root; figures map "file in the run's output" -> "file in docs/figures".
 - config: configs/awgn_ber.yaml
@@ -37,3 +37,5 @@
   figures: {bler_coded_fading.png: bler_coded_fading.png}
 - config: configs/mimo_detection.yaml
   figures: {ber_mimo.png: ber_mimo.png, mimo_llr.png: mimo_llr.png}
+- config: configs/kbest_detection.yaml
+  figures: {bler_kbest.png: bler_kbest.png, kbest_tradeoff.png: kbest_tradeoff.png, kbest_design.png: kbest_design.png}
