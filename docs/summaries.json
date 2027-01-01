@@ -2475,5 +2475,51 @@
     "undetected": 0,
     "passed": true,
     "elapsed_s": 3624.8
+  },
+  "synchronization": {
+    "timing_rmse_over_bound": {
+      "0 dB": 0.981,
+      "2 dB": 1.009,
+      "4 dB": 1.024,
+      "6 dB": 1.042,
+      "8 dB": 0.992,
+      "10 dB": 0.956
+    },
+    "cfo_rmse_over_theory": {
+      "0 dB": 1.057,
+      "2 dB": 0.984,
+      "4 dB": 1.049,
+      "6 dB": 1.041,
+      "8 dB": 1.021,
+      "10 dB": 1.076
+    },
+    "theory_tolerance": 0.15,
+    "snr_db_for_90_percent_detection": {
+      "AWGN": -6.74,
+      "TDL-C, 100 ns": -0.45,
+      "TDL-C, 300 ns": -1.36
+    },
+    "at_30_db": {
+      "AWGN": {
+        "timing_mean_samples": 0.0,
+        "timing_rmse_samples": 0.011,
+        "cfo_rmse_hz": 47.6
+      },
+      "TDL-C, 100 ns": {
+        "timing_mean_samples": 2.024,
+        "timing_rmse_samples": 2.921,
+        "cfo_rmse_hz": 82.1
+      },
+      "TDL-C, 300 ns": {
+        "timing_mean_samples": 4.995,
+        "timing_rmse_samples": 6.078,
+        "cfo_rmse_hz": 141.7
+      }
+    },
+    "awgn_always_detected_from_0_db": true,
+    "fading_never_beats_theory": true,
+    "search_without_grid_fails_beyond_1_subcarrier": true,
+    "passed": true,
+    "elapsed_s": 952.5
   }
 }

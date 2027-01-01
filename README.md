@@ -11,6 +11,8 @@ TX:  bits → CRC, segmentation, LDPC, rate matching (38.212) → QAM (38.211 §
                                                                        TDL-A / TDL-C fading, Jakes Doppler (38.901 §7.7.2)
                                                                                                                                  ↓  + AWGN
 RX:  bits ← CRC checks ← layered LDPC decoder ← rate recovery ← soft LLR demapper ← ZF / MMSE / K-best ← LS / LMMSE estimation ← OFDM demod.
+
+Sync (on its own so far): PSS search over time and frequency → CFO from the cyclic prefix → integer CFO → fine timing → SSS
 ```
 
 ## Key results
@@ -57,6 +59,9 @@ RX:  bits ← CRC checks ← layered LDPC decoder ← rate recovery ← soft LLR
 | K-best with K at its maximum vs. exhaustive maximum likelihood (QPSK 4×4, 16QAM and 64QAM 2×2), LLRs | within 10⁻⁹ |
 | K-best vs. NVIDIA Sionna's detector with the same column order, LLRs, K = 4 to 256 | within 10⁻⁹ |
 | K-best (K = 16) vs. MMSE, 16QAM, 4×4, low correlation, transport block BLER 0.1 | **2.6 dB** better at R = 0.64, 0.7 dB at R = 0.48 |
+| PSS and SSS of all 1008 cell identities vs. py3gpp | exact |
+| PSS timing in AWGN vs. the Cramér-Rao bound, 0 to 10 dB | RMS error within **5 %** of the bound (0.27 samples = 9 ns at 0 dB) |
+| CFO from the cyclic prefix in AWGN vs. theory, 0 to 10 dB | RMS error within 8 % (853 Hz at 0 dB, 225 Hz at 10 dB) |
 
 ## 1. Modulation and the AWGN baseline
 
@@ -445,10 +450,56 @@ K-best hardware.
   `validation/sionna_kbest.py` corrects it before comparing; Sionna's complex mode is not affected and confirms the correction.
 - **Not included**: MMSE-SIC with decoder feedback, channel estimation for several layers, a C++ version of the search.
 
+## 10. Synchronisation: PSS timing and carrier frequency offset
+
+So far every receiver knew where the symbols start and had the transmitter's carrier frequency. A phone that has just been
+switched on knows neither. It finds both from the SS/PBCH block (38.211 §7.4.2, §7.4.3), of which it knows only the subcarrier
+spacing and the place in the band. With the carrier frequency offset (CFO) in subcarrier spacings:
+
+1. **Search**: correlate with the three PSS, each at offsets half a subcarrier apart. The peak gives time, PSS and a coarse CFO.
+2. **Fractional CFO**: a cyclic prefix and its original, one symbol length later, differ by the phase 2πε. This gives ε modulo 1.
+3. **Integer CFO**: of the candidates ε + g only the right one leaves a PSS peak.
+4. **Fine timing**: a parabola through the peak, with the CFO removed.
+5. **Cell identity**: the SSS, 336 sequences.
+
+![Timing and CFO errors](docs/figures/sync_rmse.png)
+
+One block per attempt, 1000 attempts per point, cell, CFO (within ±75 kHz, 21 ppm at 3.5 GHz) and time all random, the rest of the
+51 RB full of data. The errors are those of the detected blocks; the detection rate is in the second figure.
+
+| | AWGN | TDL-C, 100 ns | TDL-C, 300 ns |
+|---|---|---|---|
+| SNR for 90 % detection | −6.7 dB | −0.5 dB | −1.4 dB |
+| RMS timing error at 0 / 10 / 30 dB (samples of 32.6 ns) | 0.27 / 0.08 / 0.01 | 2.4 / 3.2 / 2.9 | 5.8 / 5.9 / 6.1 |
+| RMS CFO error at 0 / 10 / 30 dB (Hz) | 853 / 225 / 48 | 1350 / 325 / 82 | 1135 / 321 / 142 |
+
+- **In AWGN both estimators do what theory allows.** Timing sits on the Cramér-Rao bound. Without interpolation it would stop at
+  0.29 samples, the rounding error 1/√12.
+- **In fading the timing error does not depend on the SNR.** The peak marks the strongest path, the error is measured from the first
+  one; the peak is late by 2.0 samples on average at 100 ns and by 5.0 at 300 ns. In 1 of 1000 blocks at 300 ns and 30 dB the strongest
+  path came 40 samples late, which counts as a miss here.
+- **The FFT window must therefore start early.** A late window contains the next symbol, an early one only costs cyclic prefix. At
+  300 ns and 30 dB, 94 % of the estimates are more than half a sample late, 15 % after moving the window by 8 samples and 1 % after 16
+  (of 72 samples of prefix). At 100 ns 8 samples leave 2 %.
+- **The CFO error has a floor**: 48 Hz in AWGN, because the filter that isolates the block lets neighbouring symbols ring into the
+  prefix, and more in fading, where the previous symbol reaches into it. That is why only the last three quarters of each prefix are used. At
+  142 Hz, 0.5 % of a subcarrier, the interference between subcarriers it causes is about π²ε²/3 = −41 dB.
+
+![Detection rate](docs/figures/sync_detection.png)
+
+- **The search needs a frequency grid.** An offset of ε scales the peak by sinc²(ε): 3.9 dB are lost at half a subcarrier, everything at a
+  whole one. Searching at zero offset only finds 84 % of the blocks at ε = 0.5 and at most 2 % from 0.75 on, at −4 dB in AWGN.
+  Half a subcarrier per step keeps the loss below 0.9 dB.
+- **Fading costs 5 to 6 dB of sensitivity** with a single block: 3.8 MHz fade almost together, so some blocks are simply weak. More delay
+  spread helps a little. A real phone can add up several blocks; at first it may assume one every 20 ms.
+- **The cell identity needs more SNR than the PSS** (dotted): 90 % right at about −4 dB in AWGN.
+- **Not included**: combining several blocks, a detection threshold with its false alarm rate (the strongest peak is always taken), PBCH
+  decoding (its symbols are random QPSK here), and the use of the estimates in the PDSCH link, which is the next step.
+
 ## Reproducing everything
 
 ```bash
-nrsim reproduce            # every experiment above with its acceptance check; refreshes docs/figures (~155 min on 4 cores)
+nrsim reproduce            # every experiment above with its acceptance check; refreshes docs/figures (~170 min on 4 cores)
 nrsim reproduce --quick    # smoke run of the same, into results/reproduce_quick/ (~17 min)
 ```
 
@@ -473,6 +524,8 @@ pip install -r validation/requirements-sionna.txt && pip install --no-deps -e .
 python validation/sionna_compare.py -j 0            # ~30 min on 4 cores; --quick for a short run
 python validation/sionna_kbest.py                   # K-best golden vectors, a few seconds
 ```
+
+`validation/py3gpp_sync.py` stores the PSS and SSS of py3gpp and needs only `pip install py3gpp==0.6.0`.
 
 ## Setup (macOS Intel or Apple silicon, Linux)
 
@@ -511,6 +564,7 @@ src/nrsim/
   nr/numerology.py   carrier: mu, RBs, FFT size, CP length of every symbol (38.211 §4, §5.3.1)
   nr/sequences.py    Gold sequence c(n) (38.211 §5.2.1)
   nr/dmrs.py         PDSCH DM-RS type 1, single symbol, ports 1000-1003 (38.211 §7.4.1.1)
+  nr/ssb.py          PSS, SSS and the SS/PBCH block (38.211 §7.4.2, §7.4.3)
   nr/pdsch.py        scrambling (38.211 §7.3.1.1); layer mapping (§7.3.1.3); data RE mask and mapping, k first
                      then l (§7.3.1.5)
   ofdm.py            CP-OFDM modulation / demodulation with a unitary FFT
@@ -521,7 +575,8 @@ src/nrsim/
   receiver/          LS (frequency / time interpolation) and LMMSE (frequency then time;
                      exponential / flat / genie priors) channel estimation; ZF and MMSE equalisers;
                      mimo.py: ZF and MMSE detection of several layers with per-stream noise levels;
-                     kbest.py: soft-output K-best detection, sorted MMSE-QR, complexity counts
+                     kbest.py: soft-output K-best detection, sorted MMSE-QR, complexity counts;
+                     sync.py: PSS search, CFO from the cyclic prefix and the PSS, fine timing, cell identity
   coding/            38.212 shared-channel coding. crc.py: all CRCs of §5.1; segmentation.py: base graph
                      rule, code blocks, E_r; ldpc.py: BG1 / BG2, lifting, encoder, layered decoder
                      (BP / normalised / offset / plain min-sum); _ldpc_core.cpp: its C++ min-sum core, floating
@@ -529,7 +584,8 @@ src/nrsim/
                      as reference; rate_matching.py: matching and recovery; transport.py: the whole DL-SCH chain,
                      payload to coded bits and back
   theory.py          AWGN and Rayleigh BER of Gray QAM; the "gap in dB" metric; BI-AWGN capacity,
-                     dispersion and the finite-blocklength normal approximation, in AWGN and over fading channels
+                     dispersion and the finite-blocklength normal approximation, in AWGN and over fading channels;
+                     timing bound and error of the cyclic-prefix CFO estimate
   metrics.py         EVM, NMSE
   sim/runner.py      Monte Carlo engine: error-count stopping, multiprocessing, seeded per point
   experiments/       one module per experiment: trial function + run() + figures + acceptance check
@@ -537,7 +593,7 @@ src/nrsim/
   config.py, cli.py  YAML configs with --set overrides; the `nrsim` command
 configs/             one YAML per experiment
 docs/                figures, their manifest, and the last acceptance summaries
-validation/          comparisons with NVIDIA Sionna (own environment), source of the golden vectors in tests/data/
+validation/          comparisons with NVIDIA Sionna and py3gpp (own environments), source of the golden vectors in tests/data/
 notebooks/           exploration; imports nrsim, no simulator logic
 tests/               unit tests per block, regression tests against theory, end-to-end CLI runs
 ```
@@ -584,10 +640,11 @@ tests/               unit tests per block, regression tests against theory, end-
 | `test_coded_fading.py` | scrambling sequence; the payload survives the link only with descrambling; every receiver decodes at high SNR and fails at very low SNR, as the reference predicts; the acceptance logic rejects a link that is too good, too lossy or lets an error through |
 | `test_mimo.py` | correlation matrices vs. their definition, positive semi-definite for all sizes, correction constant of the specification; MIMO TDL equals the SISO channel for one antenna pair, is linear, has the requested correlation; Y = H·X; layer mapping vs. Table 7.3.1.3-1; ZF and MMSE: exact without noise, equal to the one-tap equaliser for one antenna, MMSE equal to the textbook covariance form, reported noise = measured error, unbiased, SINR never below ZF; LLRs equal joint maximum likelihood on an orthogonal channel; square ZF vs. the Rayleigh closed form; the acceptance logic rejects wrong orderings and dishonest LLRs |
 | `test_kbest.py` | QR factors of the extended channel; sorting rule; full search equals exhaustive maximum likelihood (QPSK 4×4, 16QAM and 64QAM 2×2) with every preprocessing; LLRs equal Sionna's K-best (5 cases, K = 4 to 256); one survivor = successive cancellation; one stream = the scalar demapper; clipping of missing counter-hypotheses; complexity counts by hand; the coded link; the acceptance logic rejects a K-best that loses to MMSE, a gain that falls with K or an undetected error |
+| `test_sync.py` | PSS and SSS of all 1008 cells equal py3gpp's; m-sequence autocorrelation; mapping vs. Table 7.4.3.1-1; sinc² loss of the peak; the cyclic prefix sees the CFO modulo one subcarrier; exact timing, CFO and cell identity without noise for seven offsets, four numerologies, FFT sizes and block positions; fractions of a sample; timing bound = numerical Fisher information; CFO theory = the textbook form for white signals; errors follow both in AWGN; the acceptance logic rejects errors that are too large, too small or a missed block |
 | `test_reproduce.py` | every config and README figure is in the manifest; reproduce runs end to end |
 
 `pytest -m "not slow"` runs in about a minute and is what CI runs on every push. `pytest` adds the full
-sweeps with their acceptance checks (about 155 minutes on 4 cores; the seven coded sweeps dominate).
+sweeps with their acceptance checks (about 170 minutes on 4 cores; the seven coded sweeps dominate).
 
 ## Roadmap
 
@@ -604,6 +661,7 @@ sweeps with their acceptance checks (about 155 minutes on 4 cores; the seven cod
 - [x] Fixed-point LDPC decoder study
 - [x] 2×2 / 4×4 spatial multiplexing with antenna correlation: ZF and MMSE with soft output
 - [x] Soft-output K-best detection, coded BLER against MMSE, complexity against K
-- [ ] PSS timing and CFO estimation
+- [x] Synchronisation: PSS timing, fractional and integer CFO, cell identity
+- [ ] Residual CFO: inter-carrier interference, its effect on BLER, compensation in the link
 - [ ] Memory-polynomial DPD (EVM / ACLR)
 - [ ] Link adaptation with OLLA (38.214)

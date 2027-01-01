@@ -43,8 +43,8 @@ def modulate(grid: np.ndarray, carrier: Carrier, slot: int = 0) -> np.ndarray:
 def demodulate(x: np.ndarray, carrier: Carrier, slot: int = 0) -> np.ndarray:
     """Time samples (..., slot_samples) -> resource grid (..., n_sc, 14).
 
-    Uses the FFT window that starts right after each CP (perfect timing assumed here; the
-    synchronisation module in week 3 estimates it).
+    Uses the FFT window that starts right after each CP (perfect timing assumed here;
+    receiver/sync.py estimates it).
     """
     x = np.asarray(x)
     if x.shape[-1] != carrier.slot_samples(slot):

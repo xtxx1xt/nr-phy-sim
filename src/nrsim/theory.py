@@ -190,3 +190,39 @@ def bler_parallel_channels(snr: np.ndarray, sizes, k: int, name: str) -> float:
     v = np.add.reduceat(np.interp(snr_db, x, v_tab), starts)
     ok = ndtr((c - k + 0.5 * np.log2(sizes)) / np.sqrt(np.maximum(v, 1e-300)))
     return float(1.0 - np.prod(ok))
+
+
+# --- synchronisation --------------------------------------------------------------------------
+
+def timing_crb(positions, energy_over_n0) -> np.ndarray:
+    """Cramer-Rao bound on the timing of a known symbol with unknown phase, as a standard deviation in OFDM symbols.
+
+    ``positions`` are the subcarriers it occupies with equal power, ``energy_over_n0`` its total energy over N0:
+        var(tau) >= 1 / (2 E/N0 (2 pi)^2 beta^2),   beta^2 = variance of the positions.
+    Multiply by the FFT size to get samples.
+    """
+    beta2 = np.var(np.asarray(positions, dtype=float))
+    return 1.0 / np.sqrt(2.0 * np.asarray(energy_over_n0, dtype=float) * (2 * np.pi) ** 2 * beta2)
+
+
+def cfo_cp_std(symbols, gain, n_fft: int, n0: float) -> float:
+    """Standard deviation, in subcarriers, of the cyclic-prefix CFO estimate over AWGN.
+
+    ``symbols`` lists (samples of the prefix used, power per subcarrier of that OFDM symbol) and ``gain`` the amplitude of
+    the receive filter per subcarrier. The phase of P = sum r*[n] r[n+N] is disturbed by signal x noise (twice) and noise x
+    noise. Both have the band of the filter, so neighbouring samples are correlated; with autocorrelations R_s and R_w
+
+        var(arg P) = sum_d (L - |d|) Re[ R_s(d) R_w*(d) + |R_w(d)|^2 / 2 ] / (L R_s(0))^2     (one prefix of L samples).
+
+    First order, for small errors. For white signals of SNR g it is 1 / (L g) + 1 / (2 L g^2).
+    """
+    g2 = np.abs(np.asarray(gain, dtype=float)) ** 2
+    k = np.arange(g2.size)
+    variance, amplitude = 0.0, 0.0
+    for length, power in symbols:
+        d = np.arange(-(length - 1), length)
+        phase = np.exp(2j * np.pi * np.outer(d, k) / n_fft) / n_fft
+        r_s, r_w = phase @ (g2 * np.asarray(power, dtype=float)), phase @ (g2 * n0)
+        variance += float(np.sum((length - np.abs(d)) * (r_s * np.conj(r_w) + 0.5 * np.abs(r_w) ** 2).real))
+        amplitude += length * float(np.sum(g2 * power)) / n_fft
+    return float(np.sqrt(variance) / amplitude / (2 * np.pi))

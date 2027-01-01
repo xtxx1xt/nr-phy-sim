@@ -1,0 +1,30 @@
+# Day 16: initial synchronisation from the SS/PBCH block: PSS timing, CFO from the cyclic prefix, integer CFO, cell identity.
+#   nrsim run configs/synchronization.yaml -j 0 --check     full run
+#   nrsim run configs/synchronization.yaml --quick          debugging run
+experiment: synchronization
+seed: 2026
+workers: 1
+output_dir: results/synchronization
+
+params:
+  mu: 1                         # 30 kHz; with n_rb (and optionally n_fft) this sets the sample rate, here 30.72 MHz
+  n_rb: 51
+  blocks: 1000                  # per point; an RMS value is then accurate to about 5 % (95 %)
+  snr_db: [-12, -10, -8, -6, -4, -2, 0, 2, 4, 6, 8, 10, 15, 20, 25, 30]
+  channels:
+    - AWGN
+    - {profile: TDL-C, delay_spread_ns: 100, max_doppler_hz: 10}
+    - {profile: TDL-C, delay_spread_ns: 300, max_doppler_hz: 10}
+  cfo_range: 2.5                # drawn uniformly within +-2.5 subcarriers = +-75 kHz, 21 ppm at 3.5 GHz
+  sync:
+    max_cfo: 3.0                # searched range, subcarriers
+    grid_step: 0.5              # at most a quarter of a subcarrier from the nearest hypothesis: 0.9 dB
+    cp_fraction: 0.75           # last three quarters of each prefix: the first samples contain the previous symbol
+    filter_transition: 48       # edge of the band filter; a hard edge rings into the neighbouring symbols
+    start_symbol: 2             # case C of 38.213 Section 4.1: symbols 2 and 8 of a slot
+  cfo_scan:                     # PSS search with and without the frequency grid, same signals
+    snr_db: -4
+    cfo: [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5]
+  check_snr_db: [0, 10]         # AWGN: measured errors against the bound and the theory
+  theory_tolerance: 0.15
+  min_detection_rate_shown: 0.5
