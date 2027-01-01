@@ -57,7 +57,7 @@ def transmit_slot(params: dict, n0: float, rng: np.random.Generator, bits: np.nd
 
     ``bits`` are the bits to modulate (scrambled coded bits); without them random bits are sent.
 
-    Returns what a receiver gets (Y) and what only the simulator knows (bits, true H).
+    Returns what a receiver gets (samples r, grid Y) and what only the simulator knows (bits, true H).
     Shared by every experiment that runs receivers over fading, so they all see the same link.
     """
     carrier, pdsch = make_link(params)
@@ -71,9 +71,10 @@ def transmit_slot(params: dict, n0: float, rng: np.random.Generator, bits: np.nd
 
     channel = TDLChannel(model, carrier.sample_rate, rng)        # new independent realisation
     out = channel(tx, t0=float(rng.uniform(0.0, 1.0)))
-    Y = ofdm.demodulate(awgn(out.y, n0, rng), carrier, slot)
+    r = awgn(out.y, n0, rng)
+    Y = ofdm.demodulate(r, carrier, slot)
     H = channel.frequency_response(out.gains, carrier, slot)
-    return {"carrier": carrier, "pdsch": pdsch, "slot": slot, "bits": bits, "Y": Y, "H": H, "m": m,
+    return {"carrier": carrier, "pdsch": pdsch, "slot": slot, "bits": bits, "r": r, "Y": Y, "H": H, "m": m,
             "model": model, "filter_delay_s": channel.filter_delay / carrier.sample_rate}
 
 
@@ -111,8 +112,8 @@ def estimate_channel(link: dict, receiver: dict, n0: float | None = None) -> np.
     raise ValueError(f"receiver.csi = {csi!r} is not implemented (perfect, ls, lmmse)")
 
 
-def soft_bits(link: dict, H_hat: np.ndarray, n0: float, equalizer: str = "zf", method: str = "maxlog") -> np.ndarray:
-    """Equalise the data REs with H_hat and demap: one LLR per modulated bit."""
+def soft_bits(link: dict, H_hat: np.ndarray, n0, equalizer: str = "zf", method: str = "maxlog") -> np.ndarray:
+    """Equalise the data REs with H_hat and demap: one LLR per modulated bit. ``n0``: one value, or one per data RE."""
     carrier, pdsch = link["carrier"], link["pdsch"]
     x_hat, n0_eff = EQUALIZERS[equalizer](extract_data(link["Y"], carrier, pdsch),
                                          extract_data(H_hat, carrier, pdsch), n0)

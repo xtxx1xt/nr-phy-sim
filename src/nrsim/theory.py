@@ -226,3 +226,48 @@ def cfo_cp_std(symbols, gain, n_fft: int, n0: float) -> float:
         variance += float(np.sum((length - np.abs(d)) * (r_s * np.conj(r_w) + 0.5 * np.abs(r_w) ** 2).real))
         amplitude += length * float(np.sum(g2 * power)) / n_fft
     return float(np.sqrt(variance) / amplitude / (2 * np.pi))
+
+
+def cfo_coefficient(q, cfo: float, n_fft: int) -> np.ndarray:
+    """Gain from subcarrier k + q to subcarrier k of one OFDM symbol under a CFO of ``cfo`` subcarriers (q = 0: wanted signal).
+
+        S(q) = 1/N sum_n exp(j 2 pi n (q + cfo) / N) = sin(pi (q + cfo)) / (N sin(pi (q + cfo) / N)) exp(j pi (q + cfo)(N-1)/N)
+
+    The time axis starts at the first sample of the FFT window.
+    """
+    x = np.asarray(q, dtype=float) + cfo
+    num, den = np.sin(np.pi * x), n_fft * np.sin(np.pi * x / n_fft)
+    whole = np.abs(den) < 1e-12                                          # x is a multiple of N, where the ratio tends to +-1
+    gain = np.where(whole, np.cos(np.pi * x) * np.cos(np.pi * x / n_fft), num / np.where(whole, 1.0, den))
+    return gain * np.exp(1j * np.pi * x * (n_fft - 1) / n_fft)
+
+
+def ici_power(cfo, n_fft: int | None = None, n_sc: int | None = None):
+    """Inter-carrier interference over received signal power without CFO, for equal power on every subcarrier.
+
+    Without further arguments the textbook value 1 - sinc^2(cfo), about pi^2 cfo^2 / 3: all N subcarriers used, N large.
+    With ``n_fft`` and ``n_sc`` the value of each of the ``n_sc`` adjacent subcarriers; those at the edges have neighbours on
+    one side only.
+    """
+    if n_fft is None:
+        return 1.0 - np.sinc(np.asarray(cfo, dtype=float)) ** 2
+    return ici_gains(float(cfo), n_fft, n_sc).sum(axis=1)
+
+
+@lru_cache(maxsize=32)
+def ici_gains(cfo: float, n_fft: int, n_sc: int) -> np.ndarray:
+    """(n_sc, n_sc) power gains |S(m - k)|^2 from subcarrier m (column) to k (row), with a zero diagonal."""
+    k = np.arange(n_sc)
+    g = np.abs(cfo_coefficient(k[None, :] - k[:, None], cfo, n_fft)) ** 2
+    np.fill_diagonal(g, 0.0)
+    g.setflags(write=False)
+    return g
+
+
+def cfo_pilot_std(n_pilots: int, pilot_snr: float, distance: float) -> float:
+    """Standard deviation, in subcarriers, of a CFO taken from the phase between two looks at ``n_pilots`` pilots.
+
+    ``distance`` is the time between them in units of N samples. Same form as the cyclic-prefix estimator, whose distance is 1.
+    """
+    variance = 1.0 / (n_pilots * pilot_snr) + 1.0 / (2.0 * n_pilots * pilot_snr**2)
+    return float(np.sqrt(variance) / (2.0 * np.pi * distance))

@@ -1,5 +1,5 @@
 # Which experiment produces which figure in the README.
-#   nrsim reproduce            run every experiment with --check, refresh docs/figures/ (~170 min on 4 cores)
+#   nrsim reproduce            run every experiment with --check, refresh docs/figures/ (~215 min on 4 cores)
 #   nrsim reproduce --quick    fast smoke run into results/reproduce_quick/, docs/ untouched
 # Paths: configs are relative to the project root; figures map "file in the run's output" -> "file in docs/figures".
 - config: configs/awgn_ber.yaml
@@ -41,3 +41,5 @@
   figures: {bler_kbest.png: bler_kbest.png, kbest_tradeoff.png: kbest_tradeoff.png, kbest_design.png: kbest_design.png}
 - config: configs/synchronization.yaml
   figures: {sync_rmse.png: sync_rmse.png, sync_detection.png: sync_detection.png}
+- config: configs/residual_cfo.yaml
+  figures: {ici_power.png: ici_power.png, bler_residual_cfo.png: bler_residual_cfo.png, bler_sync_link.png: bler_sync_link.png}

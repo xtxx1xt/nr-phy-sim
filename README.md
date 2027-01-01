@@ -12,7 +12,8 @@ TX:  bits → CRC, segmentation, LDPC, rate matching (38.212) → QAM (38.211 §
                                                                                                                                  ↓  + AWGN
 RX:  bits ← CRC checks ← layered LDPC decoder ← rate recovery ← soft LLR demapper ← ZF / MMSE / K-best ← LS / LMMSE estimation ← OFDM demod.
 
-Sync (on its own so far): PSS search over time and frequency → CFO from the cyclic prefix → integer CFO → fine timing → SSS
+Sync: PSS search over time and frequency → CFO from the cyclic prefix → integer CFO → fine timing → SSS → CFO removed, FFT window placed
+      → OFDM demodulation → CFO left, from the DM-RS → removed → second OFDM demodulation → receiver above
 ```
 
 ## Key results
@@ -62,6 +63,10 @@ Sync (on its own so far): PSS search over time and frequency → CFO from the cy
 | PSS and SSS of all 1008 cell identities vs. py3gpp | exact |
 | PSS timing in AWGN vs. the Cramér-Rao bound, 0 to 10 dB | RMS error within **5 %** of the bound (0.27 samples = 9 ns at 0 dB) |
 | CFO from the cyclic prefix in AWGN vs. theory, 0 to 10 dB | RMS error within 8 % (853 Hz at 0 dB, 225 Hz at 10 dB) |
+| Inter-carrier interference of a CFO vs. 1 − sinc²(ε), ε = 0.005 to 0.5, flat channel and TDL-C | power within **0.05 dB** |
+| SNR loss from this interference alone at BLER 0.1 vs. the finite-blocklength limit, 16QAM and 64QAM | within 0.2 dB |
+| Residual CFO of 350 Hz (0.1 ppm at 3.5 GHz), coded 16QAM / 64QAM at BLER 0.1, TDL-C, 3 km/h | costs **4.7 / 7.9 dB**; DM-RS tracking recovers all of it |
+| Whole link from unknown time, cell and CFO (±75 kHz) vs. perfect synchronisation, BLER 0.1 | within **0.1 dB**; without DM-RS tracking 2.1 / 3.7 dB worse at 100 / 300 ns |
 
 ## 1. Modulation and the AWGN baseline
 
@@ -493,14 +498,85 @@ One block per attempt, 1000 attempts per point, cell, CFO (within ±75 kHz, 21 p
 - **Fading costs 5 to 6 dB of sensitivity** with a single block: 3.8 MHz fade almost together, so some blocks are simply weak. More delay
   spread helps a little. A real phone can add up several blocks; at first it may assume one every 20 ms.
 - **The cell identity needs more SNR than the PSS** (dotted): 90 % right at about −4 dB in AWGN.
-- **Not included**: combining several blocks, a detection threshold with its false alarm rate (the strongest peak is always taken), PBCH
-  decoding (its symbols are random QPSK here), and the use of the estimates in the PDSCH link, which is the next step.
+- **Not included**: combining several blocks, a detection threshold with its false alarm rate (the strongest peak is always taken), and PBCH
+  decoding (its symbols are random QPSK here). The next section uses the estimates in the PDSCH link.
+
+## 11. Residual CFO: inter-carrier interference and BLER
+
+After synchronisation a little CFO is left: the estimate is noisy, and the oscillator drifts until the next block. 38.101-1 §6.4.1
+asks a phone for 0.1 ppm, which is 350 Hz at 3.5 GHz or ε = 0.0117 subcarrier spacings at 30 kHz. A CFO of ε does two things to an OFDM
+receiver:
+
+- **Phase**: symbol l is turned by 2πε·l·(N + N_CP)/N. Between the two DM-RS symbols (2 and 11) that is 35° for ε = 0.01.
+- **Inter-carrier interference (ICI)**: the subcarriers are no longer orthogonal, and 1 − sinc²(ε) ≈ π²ε²/3 of the power leaks into the
+  others. That is −35 dB for ε = 0.01 and −15 dB for ε = 0.1.
+
+![ICI power against theory](docs/figures/ici_power.png)
+
+Measured in noiseless slots, the ICI is within 0.05 dB of theory for ε from 0.005 to 0.5, on a flat channel and on TDL-C. The first and last
+subcarriers have neighbours on one side only and see about 3 dB less.
+
+![SNR loss against residual CFO](docs/figures/bler_residual_cfo.png)
+
+One transport block per slot over 51 RB, TDL-C at 100 ns and 3 km/h, LMMSE channel estimation, perfect timing. All receivers decode the
+same slots:
+
+- **no correction**: the estimator takes the channel as nearly constant over the slot, which is right for 3 km/h without CFO;
+- **interpolated in time**: the same estimator, told to expect 300 Hz of Doppler, so that it follows the phase from one DM-RS symbol to the other;
+- **DM-RS tracking**: the phase between the two DM-RS symbols gives the CFO (up to ±1.56 kHz), which is removed from the samples before
+  a second FFT;
+- **phase turned back, ICI left**: what the ICI alone costs, for a receiver that knows its power.
+
+SNR loss at a BLER of 0.1:
+
+| ε (CFO at 30 kHz) | 0.0025 (75 Hz) | 0.005 (150) | 0.0075 (225) | 0.01 (300) | 0.0117 (350) | 0.015 (450) | 0.02 (600) | 0.03 (900) |
+|---|---|---|---|---|---|---|---|---|
+| 16QAM R = 0.48 (11.7 dB without CFO), no correction | 0.1 | 0.5 | 1.7 | 3.0 | 5.0 | 8.9 | 12.2 | > 13 |
+| 16QAM, interpolated in time | 0.0 | 0.0 | 0.0 | 0.1 | 0.1 | 0.1 | 0.3 | 2.3 |
+| 64QAM R = 0.65 (20.4 dB without CFO), no correction | 0.3 | 2.5 | 4.9 | 6.9 | 7.9 | 9.8 | > 10 | – |
+| 64QAM, interpolated in time | 0.1 | 0.0 | 0.0 | 0.1 | 0.2 | 0.6 | 3.2 | – |
+
+DM-RS tracking: 0.0 dB for both at every CFO tried (0.0117 and 0.05).
+
+- **A small CFO hurts through the phase, not through the ICI.** At 350 Hz the ICI is 33 dB below the signal and would cost next to nothing, yet
+  16QAM loses 4.7 dB and 64QAM 7.9 dB (both ±0.1 dB, 8000 slots per point with `validation/residual_cfo_headline.py`). The estimator
+  averages two DM-RS symbols that are turned by 40° against each other, and the estimate is wrong in phase for most of the slot.
+- **Compensation recovers all of it.** The tracker measures the CFO with an RMS error of 7 Hz at 12 dB and 4 Hz at 20 dB (theory for AWGN: 5 and
+  2 Hz; fading and its 10 Hz of Doppler add to it). The loss that remains is below 0.02 dB.
+- **The estimator matters as much as the CFO.** One that expects the phase to move follows small offsets without knowing the CFO, and costs up
+  to 0.1 dB when there is none. From about 600 Hz on it no longer keeps up, and it never removes the ICI.
+- **The ICI alone** costs 16QAM 0.3 / 1.3 / 2.8 dB at ε = 0.05 / 0.1 / 0.15 and 64QAM 0.2 / 0.5 / 1.4 / 3.0 dB at 0.02 / 0.03 / 0.05 / 0.07. Theory,
+  the finite-blocklength limit with the ICI added to the noise and 0.9 dB for the losses of this receiver, is within 0.2 dB of every value.
+- **The demapper should know the ICI power.** Without it the LLRs are too confident, and the loss at the largest CFO of each row grows by 0.4 to
+  0.9 dB.
+- **Accuracy.** The curves have at most 800 slots per point, which leaves about 0.3 dB of uncertainty in a loss of several dB; hence 5.0 in the
+  table and 4.7 above. Differences between receivers at the same CFO are much more certain, since they share the slots.
+
+![The whole link](docs/figures/bler_sync_link.png)
+
+Here nothing is known in advance: time, cell identity and a CFO within ±75 kHz are drawn at random. The receiver finds one SS/PBCH block
+(section 10), removes the CFO, starts its FFT windows 16 samples early and decodes the 16QAM transport block of the next slot. SNR for a BLER of 0.1:
+
+| | TDL-C, 100 ns | TDL-C, 300 ns |
+|---|---|---|
+| time and CFO known | 11.9 dB | 11.5 dB |
+| CFO left in | BLER ≥ 0.99 at every SNR | BLER ≥ 0.99 at every SNR |
+| CFO from the SS/PBCH block | 13.9 dB (+2.1) | 15.1 dB (+3.7) |
+| the same, channel interpolated in time | 11.9 dB (+0.1) | 11.6 dB (+0.2) |
+| CFO from the SS/PBCH block, then DM-RS tracking | 11.9 dB (+0.0) | 11.5 dB (+0.0) |
+
+- **One block is not accurate enough.** It leaves an RMS error of 230 to 290 Hz at 11 to 12 dB, which costs 2 dB at 100 ns and 3 to 4 dB at
+  300 ns (an earlier run with other random numbers gave 3.0 dB). DM-RS tracking brings the error down to 7 Hz.
+- **The two estimators complement each other.** The block covers a wide range coarsely, the DM-RS a narrow one (±1.56 kHz) finely. Below 12 dB up to
+  1.2 % of the block estimates are too far off for the DM-RS.
+- **Not included**: averaging over several blocks, a tracking loop over many slots, TRS and PT-RS, phase noise, a sampling clock that is off by
+  the same ppm as the carrier.
 
 ## Reproducing everything
 
 ```bash
-nrsim reproduce            # every experiment above with its acceptance check; refreshes docs/figures (~170 min on 4 cores)
-nrsim reproduce --quick    # smoke run of the same, into results/reproduce_quick/ (~17 min)
+nrsim reproduce            # every experiment above with its acceptance check; refreshes docs/figures (~215 min on 4 cores)
+nrsim reproduce --quick    # smoke run of the same, into results/reproduce_quick/ (~22 min)
 ```
 
 `docs/figures.yaml` maps each figure to the experiment that makes it; `docs/summaries.json` holds the
@@ -526,6 +602,8 @@ python validation/sionna_kbest.py                   # K-best golden vectors, a f
 ```
 
 `validation/py3gpp_sync.py` stores the PSS and SSS of py3gpp and needs only `pip install py3gpp==0.6.0`.
+
+`validation/residual_cfo_headline.py -j 0` measures the loss at a CFO of 350 Hz again with ten times the slots (~13 min).
 
 ## Setup (macOS Intel or Apple silicon, Linux)
 
@@ -576,7 +654,8 @@ src/nrsim/
                      exponential / flat / genie priors) channel estimation; ZF and MMSE equalisers;
                      mimo.py: ZF and MMSE detection of several layers with per-stream noise levels;
                      kbest.py: soft-output K-best detection, sorted MMSE-QR, complexity counts;
-                     sync.py: PSS search, CFO from the cyclic prefix and the PSS, fine timing, cell identity
+                     sync.py: PSS search, CFO from the cyclic prefix and the PSS, fine timing, cell identity;
+                     cfo.py: common phase of each symbol and the residual CFO from the DM-RS
   coding/            38.212 shared-channel coding. crc.py: all CRCs of §5.1; segmentation.py: base graph
                      rule, code blocks, E_r; ldpc.py: BG1 / BG2, lifting, encoder, layered decoder
                      (BP / normalised / offset / plain min-sum); _ldpc_core.cpp: its C++ min-sum core, floating
@@ -585,7 +664,7 @@ src/nrsim/
                      payload to coded bits and back
   theory.py          AWGN and Rayleigh BER of Gray QAM; the "gap in dB" metric; BI-AWGN capacity,
                      dispersion and the finite-blocklength normal approximation, in AWGN and over fading channels;
-                     timing bound and error of the cyclic-prefix CFO estimate
+                     timing bound and error of the cyclic-prefix CFO estimate; inter-carrier interference of a CFO
   metrics.py         EVM, NMSE
   sim/runner.py      Monte Carlo engine: error-count stopping, multiprocessing, seeded per point
   experiments/       one module per experiment: trial function + run() + figures + acceptance check
@@ -641,10 +720,11 @@ tests/               unit tests per block, regression tests against theory, end-
 | `test_mimo.py` | correlation matrices vs. their definition, positive semi-definite for all sizes, correction constant of the specification; MIMO TDL equals the SISO channel for one antenna pair, is linear, has the requested correlation; Y = H·X; layer mapping vs. Table 7.3.1.3-1; ZF and MMSE: exact without noise, equal to the one-tap equaliser for one antenna, MMSE equal to the textbook covariance form, reported noise = measured error, unbiased, SINR never below ZF; LLRs equal joint maximum likelihood on an orthogonal channel; square ZF vs. the Rayleigh closed form; the acceptance logic rejects wrong orderings and dishonest LLRs |
 | `test_kbest.py` | QR factors of the extended channel; sorting rule; full search equals exhaustive maximum likelihood (QPSK 4×4, 16QAM and 64QAM 2×2) with every preprocessing; LLRs equal Sionna's K-best (5 cases, K = 4 to 256); one survivor = successive cancellation; one stream = the scalar demapper; clipping of missing counter-hypotheses; complexity counts by hand; the coded link; the acceptance logic rejects a K-best that loses to MMSE, a gain that falls with K or an undetected error |
 | `test_sync.py` | PSS and SSS of all 1008 cells equal py3gpp's; m-sequence autocorrelation; mapping vs. Table 7.4.3.1-1; sinc² loss of the peak; the cyclic prefix sees the CFO modulo one subcarrier; exact timing, CFO and cell identity without noise for seven offsets, four numerologies, FFT sizes and block positions; fractions of a sample; timing bound = numerical Fisher information; CFO theory = the textbook form for white signals; errors follow both in AWGN; the acceptance logic rejects errors that are too large, too small or a missed block |
+| `test_residual_cfo.py` | leakage between subcarriers = the DFT of the rotation; its powers add up to one; half the interference at the edges of the band; received grid = attenuation, common phase and interference written out as a sum, for three numerologies; CFO from the DM-RS over its whole range for 2, 3 and 4 DM-RS symbols, its wrap-around beyond, its error vs. theory; tracking rescues slots the plain receiver loses; the whole link from unknown time and CFO; the acceptance logic rejects interference off theory, a loss that stays after tracking, an uncorrected receiver without loss or an undetected error |
 | `test_reproduce.py` | every config and README figure is in the manifest; reproduce runs end to end |
 
 `pytest -m "not slow"` runs in about a minute and is what CI runs on every push. `pytest` adds the full
-sweeps with their acceptance checks (about 170 minutes on 4 cores; the seven coded sweeps dominate).
+sweeps with their acceptance checks (about 215 minutes on 4 cores; the eight coded sweeps dominate).
 
 ## Roadmap
 
@@ -662,6 +742,6 @@ sweeps with their acceptance checks (about 170 minutes on 4 cores; the seven cod
 - [x] 2×2 / 4×4 spatial multiplexing with antenna correlation: ZF and MMSE with soft output
 - [x] Soft-output K-best detection, coded BLER against MMSE, complexity against K
 - [x] Synchronisation: PSS timing, fractional and integer CFO, cell identity
-- [ ] Residual CFO: inter-carrier interference, its effect on BLER, compensation in the link
+- [x] Residual CFO: inter-carrier interference, its effect on BLER, compensation in the link
 - [ ] Memory-polynomial DPD (EVM / ACLR)
 - [ ] Link adaptation with OLLA (38.214)

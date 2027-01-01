@@ -2521,5 +2521,168 @@
     "search_without_grid_fails_beyond_1_subcarrier": true,
     "passed": true,
     "elapsed_s": 952.5
+  },
+  "residual_cfo": {
+    "bler_target": 0.1,
+    "headline_cfo": 0.01167,
+    "ici_worst_gap_to_theory_db": 0.046,
+    "sweep": {
+      "16QAM": {
+        "snr_db_without_cfo": 11.65,
+        "reference_snr_db_without_cfo": 11.51,
+        "loss_db": {
+          "no correction": {
+            "0": -0.02,
+            "0.0025": 0.11,
+            "0.005": 0.51,
+            "0.0075": 1.73,
+            "0.01": 3.04,
+            "0.01167": 5.04,
+            "0.015": 8.86,
+            "0.02": 12.16,
+            "0.03": null
+          },
+          "interpolated in time": {
+            "0": 0.02,
+            "0.0025": -0.01,
+            "0.005": 0.02,
+            "0.0075": 0.02,
+            "0.01": 0.07,
+            "0.01167": 0.06,
+            "0.015": 0.14,
+            "0.02": 0.31,
+            "0.03": 2.32
+          },
+          "phase turned back, ICI left": {
+            "0": 0.0,
+            "0.02": 0.03,
+            "0.05": 0.29,
+            "0.1": 1.29,
+            "0.15": 2.83
+          },
+          "DM-RS tracking": {
+            "0": 0.0,
+            "0.01167": 0.0,
+            "0.05": -0.0
+          },
+          "reference": {
+            "0": 0.0,
+            "0.02": 0.03,
+            "0.05": 0.2,
+            "0.1": 1.16,
+            "0.15": 2.88
+          }
+        },
+        "at_headline_cfo": {
+          "loss_without_correction_db": 5.04,
+          "loss_with_tracking_db": 0.0,
+          "recovered_db": 5.04,
+          "bler_without_correction_at_highest_snr": 0.0
+        }
+      },
+      "64QAM": {
+        "snr_db_without_cfo": 20.35,
+        "reference_snr_db_without_cfo": 20.12,
+        "loss_db": {
+          "no correction": {
+            "0": -0.01,
+            "0.0025": 0.33,
+            "0.005": 2.45,
+            "0.0075": 4.89,
+            "0.01": 6.85,
+            "0.01167": 7.89,
+            "0.015": 9.82,
+            "0.02": null
+          },
+          "interpolated in time": {
+            "0": 0.09,
+            "0.0025": 0.07,
+            "0.005": 0.04,
+            "0.0075": 0.05,
+            "0.01": 0.13,
+            "0.01167": 0.25,
+            "0.015": 0.61,
+            "0.02": 3.18
+          },
+          "phase turned back, ICI left": {
+            "0": 0.0,
+            "0.02": 0.22,
+            "0.03": 0.47,
+            "0.05": 1.41,
+            "0.07": 3.03
+          },
+          "DM-RS tracking": {
+            "0": 0.0,
+            "0.01167": -0.01,
+            "0.05": 0.01
+          },
+          "reference": {
+            "0": 0.0,
+            "0.02": 0.16,
+            "0.03": 0.4,
+            "0.05": 1.42,
+            "0.07": 3.22
+          }
+        },
+        "at_headline_cfo": {
+          "loss_without_correction_db": 7.89,
+          "loss_with_tracking_db": -0.01,
+          "recovered_db": 7.9,
+          "bler_without_correction_at_highest_snr": 0.0
+        }
+      }
+    },
+    "link": {
+      "TDL-C, 100 ns": {
+        "snr_db": {
+          "time and CFO known": 11.85,
+          "CFO left in": null,
+          "SSB": 13.93,
+          "SSB, interpolated in time": 11.9,
+          "SSB + DM-RS tracking": 11.85
+        },
+        "loss_vs_known_db": {
+          "SSB": 2.08,
+          "SSB, interpolated in time": 0.05,
+          "SSB + DM-RS tracking": -0.0
+        },
+        "near_target": {
+          "snr_db": 12.0,
+          "found": 1.0,
+          "cfo_rmse_after_ssb_hz": 227.6,
+          "cfo_rmse_after_dmrs_hz": 6.9,
+          "beyond_dmrs_range": 0.0
+        }
+      },
+      "TDL-C, 300 ns": {
+        "snr_db": {
+          "time and CFO known": 11.45,
+          "CFO left in": null,
+          "SSB": 15.12,
+          "SSB, interpolated in time": 11.63,
+          "SSB + DM-RS tracking": 11.47
+        },
+        "loss_vs_known_db": {
+          "SSB": 3.67,
+          "SSB, interpolated in time": 0.18,
+          "SSB + DM-RS tracking": 0.02
+        },
+        "near_target": {
+          "snr_db": 11.0,
+          "found": 0.9975,
+          "cfo_rmse_after_ssb_hz": 294.1,
+          "cfo_rmse_after_dmrs_hz": 7.2,
+          "beyond_dmrs_range": 0.0013
+        }
+      }
+    },
+    "undetected": 0,
+    "ici_matches_theory": true,
+    "ici_loss_matches_reference": true,
+    "tracking_removes_the_loss": true,
+    "correction_helps_at_headline_cfo": true,
+    "link_with_tracking_near_known_sync": true,
+    "passed": true,
+    "elapsed_s": 2053.8
   }
 }

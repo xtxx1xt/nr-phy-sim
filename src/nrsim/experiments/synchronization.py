@@ -53,6 +53,24 @@ def channel_name(spec) -> str:
     return "AWGN" if spec == "AWGN" else f"{spec['profile']}, {spec['delay_spread_ns']:g} ns"
 
 
+def propagate(x: np.ndarray, spec, carrier: Carrier, cfo: float, rng: np.random.Generator, lead: int) -> tuple[np.ndarray, float]:
+    """A random fraction of a sample, the channel ``spec`` and a CFO. Returns the samples and the delay of the first path.
+
+    The first ``lead`` samples are the run-in of the filters, for the caller to cut off.
+    """
+    fraction = float(rng.uniform(-0.5, 0.5))
+    x = np.convolve(x, fractional_delay_filters(np.array([fraction]), DELAY_HALF_LENGTH)[0])[:x.size]
+    delay = DELAY_HALF_LENGTH + fraction
+    if spec != "AWGN":
+        model = TDLModel(spec["profile"], float(spec["delay_spread_ns"]) * 1e-9, float(spec.get("max_doppler_hz", 10)))
+        channel = TDLChannel(model, carrier.sample_rate, rng)
+        if channel.max_lag + 2 * DELAY_HALF_LENGTH > lead:
+            raise ValueError("the channel is longer than half an OFDM symbol")
+        x = channel(x, t0=float(rng.uniform(0.0, 1.0))).y
+        delay += channel.filter_delay
+    return rotate(x, cfo, carrier.fft_size, first=float(rng.integers(carrier.fft_size))), delay
+
+
 def received_signal(params: dict, n0: float, rng: np.random.Generator, cfo: float | None = None) -> dict:
     """Two slots of samples with one block inside, and the truth: timing of the first path, CFO, cell identity."""
     carrier, cfg = make_carrier(params), make_sync(params)
@@ -71,18 +89,7 @@ def received_signal(params: dict, n0: float, rng: np.random.Generator, cfo: floa
     start = int(rng.integers(lead, n))
     x = np.concatenate(slots)[start - lead:start + 2 * n]          # what follows only handles the part that is received
 
-    fraction = float(rng.uniform(-0.5, 0.5))
-    x = np.convolve(x, fractional_delay_filters(np.array([fraction]), DELAY_HALF_LENGTH)[0])[:x.size]
-    delay = DELAY_HALF_LENGTH + fraction
-    spec = params["channel"]
-    if spec != "AWGN":
-        model = TDLModel(spec["profile"], float(spec["delay_spread_ns"]) * 1e-9, float(spec.get("max_doppler_hz", 10)))
-        channel = TDLChannel(model, carrier.sample_rate, rng)
-        if channel.max_lag + 2 * DELAY_HALF_LENGTH > lead:
-            raise ValueError("the channel is longer than half an OFDM symbol")
-        x = channel(x, t0=float(rng.uniform(0.0, 1.0))).y
-        delay += channel.filter_delay
-    x = rotate(x, cfo, carrier.fft_size, first=float(rng.integers(carrier.fft_size)))
+    x, delay = propagate(x, params["channel"], carrier, cfo, rng, lead)
 
     first = n + int(carrier.symbol_starts(0)[cfg.start_symbol] + carrier.cp_lengths(0)[cfg.start_symbol])
     return {"r": awgn(x[lead:], n0, rng), "carrier": carrier, "sync": cfg, "timing": first + delay - start,
