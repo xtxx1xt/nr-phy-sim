@@ -88,8 +88,8 @@ K_CB = {1: 8448, 2: 3840}  # maximum code block size per base graph (38.212 Sect
 N_SYS_COLS = {1: 22, 2: 10}                                 # systematic columns
 _BASE_GRAPHS = {1: (BG1, BG1_ROWS, BG1_COLS), 2: (BG2, BG2_ROWS, BG2_COLS)}
 N_PUNCTURED_COLS = 2       # the first 2 Z_c systematic bits are not transmitted
-KNOWN_LLR = 1e3            # LLR given to filler bits, known zeros (finite, so BP's tanh stays exact)
-_LLR_CLIP = 1e4            # posterior clip, far beyond any channel LLR
+KNOWN_LLR = 1e3            # LLR given to filler bits, known zeros (finite, so BP's tanh stays exact); channel LLRs are limited to it
+_LLR_CLIP = 1e4            # posterior clip. A posterior is channel LLR + messages, and clipping breaks that sum, so channel LLRs must stay below
 _TANH_EPS = 1e-15          # keeps atanh finite in the BP check node (|R| <= ~35)
 _NOT_BUILT = "the C++ decoder core is not built or out of date; run: pip install -e . --no-deps"
 
@@ -348,6 +348,7 @@ def decode(code: LDPCCode, llr: np.ndarray, max_iter: int = 20, algorithm: str =
         raise ValueError(f"expected {code.n_full} LLRs per code word, got {llr.shape[1]}")
     if not np.isfinite(llr).all():
         raise ValueError(f"LLRs must be finite; a known bit gets +-{KNOWN_LLR:g}")
+    llr = np.clip(llr, -KNOWN_LLR, KNOWN_LLR)               # QPSK at 33 dB reaches 15000; without this, min-sum then loses slots
     if algorithm not in ("bp", "nms", "oms", "ms"):
         raise ValueError(f"unknown decoder {algorithm!r}; choose bp, nms, oms or ms")
     if backend not in ("auto", "cpp", "numpy", "python"):

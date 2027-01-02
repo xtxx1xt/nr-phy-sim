@@ -2684,5 +2684,255 @@
     "link_with_tracking_near_known_sync": true,
     "passed": true,
     "elapsed_s": 2053.8
+  },
+  "link_adaptation": {
+    "bler_target": 0.1,
+    "chosen_mcs": [
+      4,
+      8,
+      13,
+      18,
+      22,
+      26
+    ],
+    "throughput_range_bits_per_re": [
+      0.6,
+      4.55
+    ],
+    "awgn": {
+      "envelope_to_shannon": {
+        "all MCS": {
+          "mean_gap_db": 2.22,
+          "min_gap_db": 1.27,
+          "max_gap_db": 3.06
+        },
+        "chosen MCS": {
+          "mean_gap_db": 3.65,
+          "min_gap_db": 1.28,
+          "max_gap_db": 5.67
+        }
+      },
+      "mcs_to_block_limit_db": [
+        0.58,
+        1.3
+      ]
+    },
+    "snr_at_target_db": {
+      "4": {
+        "AWGN": -1.69,
+        "channel known": 3.11,
+        "LMMSE estimate": 3.18,
+        "predicted": 3.04
+      },
+      "8": {
+        "AWGN": 2.07,
+        "channel known": 8.0,
+        "LMMSE estimate": 8.25,
+        "predicted": 7.97
+      },
+      "13": {
+        "AWGN": 6.12,
+        "channel known": 11.65,
+        "LMMSE estimate": 11.69,
+        "predicted": 11.74
+      },
+      "18": {
+        "AWGN": 9.85,
+        "channel known": 15.62,
+        "LMMSE estimate": 15.69,
+        "predicted": 15.4
+      },
+      "22": {
+        "AWGN": 13.49,
+        "channel known": 20.0,
+        "LMMSE estimate": 20.02,
+        "predicted": 19.67
+      },
+      "26": {
+        "AWGN": 17.42,
+        "channel known": 26.67,
+        "LMMSE estimate": 26.75,
+        "predicted": 25.9
+      }
+    },
+    "table_offset_db": {
+      "4": 0.04,
+      "8": 0.02,
+      "13": -0.11,
+      "18": 0.28,
+      "22": 0.28,
+      "26": 0.29
+    },
+    "margin_db": 0.5,
+    "mean_gaps": {
+      "per slot, all MCS, channel known": {
+        "to_ergodic_capacity_db": 3.32,
+        "range_db": [
+          2.64,
+          4.46
+        ]
+      },
+      "per slot, all MCS, LMMSE estimate": {
+        "to_ergodic_capacity_db": 3.39,
+        "range_db": [
+          2.78,
+          4.52
+        ]
+      },
+      "per slot, chosen MCS, channel known": {
+        "to_ergodic_capacity_db": 4.96,
+        "range_db": [
+          4.23,
+          6.92
+        ]
+      },
+      "per slot, chosen MCS, LMMSE estimate": {
+        "to_ergodic_capacity_db": 4.99,
+        "range_db": [
+          4.4,
+          6.92
+        ]
+      },
+      "per slot, all MCS, no margin, channel known": {
+        "to_ergodic_capacity_db": 4.34,
+        "range_db": [
+          2.15,
+          7.74
+        ]
+      },
+      "per slot, all MCS, no margin, LMMSE estimate": {
+        "to_ergodic_capacity_db": 4.9,
+        "range_db": [
+          2.35,
+          8.5
+        ]
+      },
+      "best fixed, channel known": {
+        "to_ergodic_capacity_db": 7.87,
+        "range_db": [
+          5.88,
+          10.73
+        ],
+        "to_fixed_rate_limit_db": 3.09
+      },
+      "best fixed, LMMSE estimate": {
+        "to_ergodic_capacity_db": 7.94,
+        "range_db": [
+          6.08,
+          10.84
+        ],
+        "to_fixed_rate_limit_db": 3.16
+      },
+      "fixed at target, channel known": {
+        "to_ergodic_capacity_db": 8.72,
+        "range_db": [
+          6.89,
+          12.21
+        ],
+        "to_fixed_rate_limit_db": 3.94
+      },
+      "fixed at target, LMMSE estimate": {
+        "to_ergodic_capacity_db": 9.03,
+        "range_db": [
+          6.97,
+          12.21
+        ],
+        "to_fixed_rate_limit_db": 4.25
+      },
+      "best fixed, all MCS, predicted": {
+        "to_ergodic_capacity_db": 7.03,
+        "range_db": [
+          5.4,
+          9.02
+        ],
+        "to_fixed_rate_limit_db": 2.25
+      },
+      "fixed-rate limit": {
+        "to_ergodic_capacity_db": 4.78
+      }
+    },
+    "snr_needed_db": {
+      "1": {
+        "ergodic capacity": 0.99,
+        "fixed-rate limit": 5.12,
+        "per slot, all MCS, channel known": 3.92,
+        "per slot, all MCS, LMMSE estimate": 4.02,
+        "per slot, chosen MCS, channel known": 5.34,
+        "per slot, chosen MCS, LMMSE estimate": 5.46,
+        "per slot, all MCS, no margin, channel known": 3.28,
+        "per slot, all MCS, no margin, LMMSE estimate": 3.53,
+        "best fixed, channel known": 7.43,
+        "best fixed, LMMSE estimate": 7.57,
+        "fixed at target, channel known": 7.88,
+        "fixed at target, LMMSE estimate": 8.82,
+        "best fixed, all MCS, predicted": 6.75
+      },
+      "2": {
+        "ergodic capacity": 6.31,
+        "fixed-rate limit": 10.95,
+        "per slot, all MCS, channel known": 9.47,
+        "per slot, all MCS, LMMSE estimate": 9.5,
+        "per slot, chosen MCS, channel known": 11.0,
+        "per slot, chosen MCS, LMMSE estimate": 11.06,
+        "per slot, all MCS, no margin, channel known": 9.34,
+        "per slot, all MCS, no margin, LMMSE estimate": 9.6,
+        "best fixed, channel known": 13.66,
+        "best fixed, LMMSE estimate": 13.67,
+        "fixed at target, channel known": 15.14,
+        "fixed at target, LMMSE estimate": 15.14,
+        "best fixed, all MCS, predicted": 12.93
+      },
+      "3": {
+        "ergodic capacity": 10.35,
+        "fixed-rate limit": 15.36,
+        "per slot, all MCS, channel known": 13.79,
+        "per slot, all MCS, LMMSE estimate": 13.83,
+        "per slot, chosen MCS, channel known": 15.19,
+        "per slot, chosen MCS, LMMSE estimate": 15.21,
+        "per slot, all MCS, no margin, channel known": 15.52,
+        "per slot, all MCS, no margin, LMMSE estimate": 16.41,
+        "best fixed, channel known": 18.62,
+        "best fixed, LMMSE estimate": 18.66,
+        "fixed at target, channel known": 19.32,
+        "fixed at target, LMMSE estimate": 20.25,
+        "best fixed, all MCS, predicted": 17.71
+      },
+      "4": {
+        "ergodic capacity": 13.89,
+        "fixed-rate limit": 19.15,
+        "per slot, all MCS, channel known": 17.8,
+        "per slot, all MCS, LMMSE estimate": 17.95,
+        "per slot, chosen MCS, channel known": 19.51,
+        "per slot, chosen MCS, LMMSE estimate": 19.51,
+        "per slot, all MCS, no margin, channel known": 20.0,
+        "per slot, all MCS, no margin, LMMSE estimate": 21.46,
+        "best fixed, channel known": 24.51,
+        "best fixed, LMMSE estimate": 24.59,
+        "fixed at target, channel known": 26.1,
+        "fixed at target, LMMSE estimate": 26.1,
+        "best fixed, all MCS, predicted": 22.18
+      }
+    },
+    "bler_of_best_fixed_mcs": [
+      0.01,
+      0.106,
+      0.372
+    ],
+    "bler_of_choice_per_slot": {
+      "chosen MCS, channel known": 0.003,
+      "chosen MCS, LMMSE estimate": 0.003,
+      "all MCS, channel known": 0.003,
+      "all MCS, LMMSE estimate": 0.004,
+      "all MCS, no margin, channel known": 0.104,
+      "all MCS, no margin, LMMSE estimate": 0.131
+    },
+    "undetected": 0,
+    "every_mcs_has_a_curve": true,
+    "table_predicts_fading": true,
+    "awgn_gap_within_limits": true,
+    "below_shannon": true,
+    "choice_per_slot_helps": true,
+    "passed": true,
+    "elapsed_s": 1515.4
   }
 }

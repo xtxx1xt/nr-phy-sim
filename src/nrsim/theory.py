@@ -44,7 +44,7 @@ from typing import Callable
 import numpy as np
 from scipy.integrate import quad
 from scipy.optimize import brentq
-from scipy.special import erfc, logsumexp, ndtr
+from scipy.special import erfc, exp1, logsumexp, ndtr
 
 from .modulation import _axis_table, bits_per_symbol
 from .utils import db2lin
@@ -190,6 +190,29 @@ def bler_parallel_channels(snr: np.ndarray, sizes, k: int, name: str) -> float:
     v = np.add.reduceat(np.interp(snr_db, x, v_tab), starts)
     ok = ndtr((c - k + 0.5 * np.log2(sizes)) / np.sqrt(np.maximum(v, 1e-300)))
     return float(1.0 - np.prod(ok))
+
+
+# --- Shannon limits of a fading link ----------------------------------------------------------
+
+def ergodic_capacity_rayleigh(snr_db) -> np.ndarray:
+    """E[log2(1 + |h|^2 SNR)] in bits per symbol for Rayleigh fading with E|h|^2 = 1 and average SNR ``snr_db``.
+
+    The mean throughput of a transmitter that matches its rate to every channel state, without adapting its power.
+    """
+    x = 1.0 / db2lin(snr_db)
+    return np.exp(x) * exp1(x) / np.log(2.0)
+
+
+def fixed_rate_throughput(capacity: np.ndarray) -> tuple[float, float]:
+    """(throughput, rate) of the best single rate over blocks whose channels support ``capacity`` bits per symbol.
+
+    A block whose channel does not support the rate R is lost (outage), so the throughput is R P(capacity >= R), largest at one of the
+    observed values. This is the limit for a transmitter that knows the average SNR only.
+    """
+    c = np.sort(np.asarray(capacity, dtype=float).reshape(-1))
+    throughput = c * (c.size - np.arange(c.size)) / c.size
+    best = int(np.argmax(throughput))
+    return float(throughput[best]), float(c[best])
 
 
 # --- synchronisation --------------------------------------------------------------------------

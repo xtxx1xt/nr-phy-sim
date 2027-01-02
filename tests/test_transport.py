@@ -200,3 +200,23 @@ def test_full_sweep_passes(name, tmp_path):
     from nrsim.cli import main
 
     assert main(["run", str(ROOT / "configs" / f"{name}.yaml"), "--out", str(tmp_path), "-j", "0", "--check"]) == 0
+
+
+@pytest.mark.parametrize("algorithm", ["bp", "nms", "oms", "ms"])
+def test_very_reliable_channel_with_a_deep_fade(algorithm):
+    """LLRs of up to 3e4 next to a few dozen wrong, weak ones: QPSK at high SNR, part of the band in a fade.
+
+    Far beyond the limit for known bits the posterior clip used to cut off most of a channel LLR, and min-sum lost nearly every such block.
+    """
+    tb, g, n0 = dlsch_coding(7168, 602 / 1024), 12240, 10**-3.9
+    for seed in range(5):
+        rng = np.random.default_rng(seed)
+        bits = rng.integers(0, 2, (1, tb.a), dtype=np.uint8)
+        coded = dlsch_encode(tb, bits, g, 2)[0]
+        fade = np.abs(1 + 0.995 * np.exp(1j * (2 * np.pi * (np.arange(g // 2) % 612) / 204 + rng.uniform(0, 6)))) ** 2 / 2
+        gain = np.repeat(fade, 2)
+        y = (1 - 2.0 * coded) * np.sqrt(gain / 2) + rng.normal(size=g) * np.sqrt(n0 / 2)
+        llr = 4 * np.sqrt(gain / 2) * y / n0
+        assert np.abs(llr).max() > 2e4 and np.count_nonzero((llr < 0) != (coded == 1)) > 10
+        res = dlsch_decode(tb, llr[None], 2, algorithm=algorithm)
+        assert res.ok[0] and np.array_equal(res.bits, bits)

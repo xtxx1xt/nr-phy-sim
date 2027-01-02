@@ -67,6 +67,11 @@ Sync: PSS search over time and frequency → CFO from the cyclic prefix → inte
 | SNR loss from this interference alone at BLER 0.1 vs. the finite-blocklength limit, 16QAM and 64QAM | within 0.2 dB |
 | Residual CFO of 350 Hz (0.1 ppm at 3.5 GHz), coded 16QAM / 64QAM at BLER 0.1, TDL-C, 3 km/h | costs **4.7 / 7.9 dB**; DM-RS tracking recovers all of it |
 | Whole link from unknown time, cell and CFO (±75 kHz) vs. perfect synchronisation, BLER 0.1 | within **0.1 dB**; without DM-RS tracking 2.1 / 3.7 dB worse at 100 / 300 ns |
+| MCS Table 1 and 10,431 transport block sizes of 38.214 vs. py3gpp | exact |
+| All 29 MCS in AWGN, 51 RB, BLER 0.1: gap to the finite-blocklength limit | **0.58–1.30 dB** |
+| Throughput with the best of 29 MCS in AWGN vs. log2(1 + SNR), 0.6 to 4.5 bits per RE | 2.2 dB on average (1.3–3.1) |
+| Link adaptation in TDL-C, MCS chosen for every slot, LMMSE: gap to the ergodic capacity, same range | **3.4 dB** on average (2.8–4.5) |
+| One MCS per average SNR, best of six: gap to the best fixed rate an ideal code could use / to the ergodic capacity | **3.2 dB** / 7.9 dB on average |
 
 ## 1. Modulation and the AWGN baseline
 
@@ -572,11 +577,70 @@ Here nothing is known in advance: time, cell identity and a CFO within ±75 kHz 
 - **Not included**: averaging over several blocks, a tracking loop over many slots, TRS and PT-RS, phase noise, a sampling clock that is off by
   the same ppm as the carrier.
 
+## 12. Link adaptation: MCS, transport block size and throughput
+
+A good channel can carry more bits than a bad one. In NR a 5-bit index, the MCS, sets modulation and code rate (38.214 Table 5.1.3.1-1), and
+with the allocation it gives the transport block size (§5.1.3.2). `nr/tbs.py` implements Tables 1 to 3 and the size calculation; 10,431 sizes
+equal those of py3gpp. Here the allocation is the one of the sections before: 51 RB, 6120 data resource elements (REs) per slot.
+
+![BLER of the MCS](docs/figures/bler_mcs.png)
+
+**Left: the lookup table.** All 29 MCS in AWGN, offset min-sum (β = 0.5), 20 iterations. Each curve is a waterfall 0.1 to 0.2 dB wide, kept as two
+numbers: the SNR where half the blocks fail, and the width. At a BLER of 0.1 they are 0.58 to 1.30 dB from the finite-blocklength limit.
+
+**Right: six of them over TDL-C** at 100 ns and 3 km/h, 600 slots per SNR, every MCS on the same slots. SNR for a BLER of 0.1:
+
+| MCS | Modulation, code rate | Transport block | Bits per RE | AWGN | TDL-C, channel known | TDL-C, LMMSE | Predicted from the table |
+|---|---|---|---|---|---|---|---|
+| 4 | QPSK, 0.30 | 3752 | 0.61 | −1.7 dB | 3.1 dB | 3.2 dB | 3.0 dB |
+| 8 | QPSK, 0.59 | 7168 | 1.17 | 2.1 dB | 8.0 dB | 8.3 dB | 8.0 dB |
+| 13 | 16QAM, 0.48 | 11784 | 1.93 | 6.1 dB | 11.7 dB | 11.7 dB | 11.7 dB |
+| 18 | 64QAM, 0.46 | 16896 | 2.76 | 9.9 dB | 15.6 dB | 15.7 dB | 15.4 dB |
+| 22 | 64QAM, 0.65 | 24072 | 3.93 | 13.5 dB | 20.0 dB | 20.0 dB | 19.7 dB |
+| 26 | 64QAM, 0.85 | 31240 | 5.10 | 17.4 dB | 26.7 dB | 26.8 dB | 25.9 dB |
+
+The prediction (dashed) turns the SNRs of all REs of a slot into one effective SNR, the one with the same mean mutual information, and looks it
+up in the AWGN table. Two runs with different fades differ by up to 0.4 dB in the TDL-C columns; the columns of one row share their slots and
+compare more precisely.
+
+![Throughput against the Shannon limit](docs/figures/throughput_envelope.png)
+
+**Throughput** is (1 − BLER) × bits per RE. How close it is to "the Shannon limit" depends on which limit and on how the MCS is chosen. Gaps in SNR at
+equal throughput, average and range over 0.6 to 4.5 bits per RE:
+
+| How the MCS is chosen | Shannon limit for it | Gap |
+|---|---|---|
+| AWGN, best of 29 MCS | log2(1 + SNR) | **2.2 dB** (1.3–3.1) |
+| AWGN, best of the six | log2(1 + SNR) | 3.7 dB (1.3–5.7) |
+| TDL-C, one MCS per average SNR, best of the six (the envelope) | best fixed rate, max R · P(capacity of the slot ≥ R) | **3.2 dB**; 7.9 dB (6.1–10.8) to the ergodic capacity |
+| TDL-C, MCS chosen for every slot, the six | ergodic capacity E[log2(1 + \|h\|²·SNR)] | 5.0 dB (4.4–6.9) |
+| TDL-C, MCS chosen for every slot, all 29 | ergodic capacity | **3.4 dB** (2.8–4.5) |
+
+- **Following the channel is worth about 3 dB** with the same six MCS: 7.9 dB from the ergodic capacity with one MCS per average SNR, 5.0 dB when
+  it is chosen for every slot. The finer steps of all 29 bring another 1.6 dB. Most of the 7.9 dB is not the code's fault: even an ideal code at a
+  fixed rate stays 4.8 dB away, because a slot too weak for the rate is lost.
+- **The envelope does not want a BLER of 0.1.** Its best MCS loses between 1 % and 37 % of the blocks, 11 % in the median. Going up one step pays as soon
+  as the BLER is below 1 − (ratio of the bits per RE), and the steps between six MCS are large. Insisting on a BLER of at most 0.1 costs
+  another 1.1 dB.
+- **The table is slightly optimistic over fading.** For the 64QAM MCS it must be moved by 0.3 dB of effective SNR to explain the losses, for the
+  others by about 0.1 dB or less. In average SNR that is up to 0.8 dB for MCS 26. One reason is that neighbouring subcarriers fade
+  together: in a side check with 300 slots, spreading the REs at random over the band removed all of the extra errors of MCS 22 and half of those
+  of MCS 26.
+- **Hence the margin.** The choice per slot reads the table 0.5 dB below the effective SNR, the best value in a separate pilot run. Without it, with 29
+  closely spaced MCS, 13 % of the blocks are lost instead of 0.4 %, and the average gap grows from 3.4 to 4.9 dB. A real base station finds this
+  margin with an outer loop driven by ACK and NACK.
+- **At the right end the table runs out**: 64QAM at rate 0.93 carries 5.5 bits per RE, whatever the SNR. Table 2 (256QAM) or more layers go further.
+- **Found on the way**: at 33 dB the min-sum decoders lost 1 block in 200 of MCS 8. QPSK LLRs reach 15,000 there, beyond the decoder's internal
+  limit of 10,000. Channel LLRs are now limited to 1000. Earlier results are unaffected: 4900 decodings at the highest SNRs of section 11 fail for
+  exactly the same blocks with and without this limit.
+- **Not included**: retransmissions (HARQ), so a lost block counts as nothing; CQI feedback and its delay, which matter at higher speed; the outer
+  loop. REs for DM-RS and control are left out on both sides; over all 168 REs of an RB and slot every throughput is 0.71 times as large.
+
 ## Reproducing everything
 
 ```bash
-nrsim reproduce            # every experiment above with its acceptance check; refreshes docs/figures (~215 min on 4 cores)
-nrsim reproduce --quick    # smoke run of the same, into results/reproduce_quick/ (~22 min)
+nrsim reproduce            # every experiment above with its acceptance check; refreshes docs/figures (~240 min on 4 cores)
+nrsim reproduce --quick    # smoke run of the same, into results/reproduce_quick/ (~24 min)
 ```
 
 `docs/figures.yaml` maps each figure to the experiment that makes it; `docs/summaries.json` holds the
@@ -601,7 +665,8 @@ python validation/sionna_compare.py -j 0            # ~30 min on 4 cores; --quic
 python validation/sionna_kbest.py                   # K-best golden vectors, a few seconds
 ```
 
-`validation/py3gpp_sync.py` stores the PSS and SSS of py3gpp and needs only `pip install py3gpp==0.6.0`.
+`validation/py3gpp_sync.py` and `validation/py3gpp_tbs.py` store the PSS and SSS and the transport block sizes of py3gpp. They
+need only `pip install py3gpp==0.6.0`.
 
 `validation/residual_cfo_headline.py -j 0` measures the loss at a CFO of 350 Hz again with ten times the slots (~13 min).
 
@@ -642,6 +707,7 @@ src/nrsim/
   nr/numerology.py   carrier: mu, RBs, FFT size, CP length of every symbol (38.211 §4, §5.3.1)
   nr/sequences.py    Gold sequence c(n) (38.211 §5.2.1)
   nr/dmrs.py         PDSCH DM-RS type 1, single symbol, ports 1000-1003 (38.211 §7.4.1.1)
+  nr/tbs.py          MCS Tables 1-3 (38.214 §5.1.3.1), transport block size (§5.1.3.2), TBS_LBRM (38.212 §5.4.2.1)
   nr/ssb.py          PSS, SSS and the SS/PBCH block (38.211 §7.4.2, §7.4.3)
   nr/pdsch.py        scrambling (38.211 §7.3.1.1); layer mapping (§7.3.1.3); data RE mask and mapping, k first
                      then l (§7.3.1.5)
@@ -662,9 +728,11 @@ src/nrsim/
                      and fixed point; fixed_point.py: the number format; ldpc_python.py: min-sum in plain Python,
                      as reference; rate_matching.py: matching and recovery; transport.py: the whole DL-SCH chain,
                      payload to coded bits and back
+  link_adaptation.py BLER of an MCS in AWGN as two numbers, effective SNR of a fading slot, choice of the MCS
   theory.py          AWGN and Rayleigh BER of Gray QAM; the "gap in dB" metric; BI-AWGN capacity,
                      dispersion and the finite-blocklength normal approximation, in AWGN and over fading channels;
-                     timing bound and error of the cyclic-prefix CFO estimate; inter-carrier interference of a CFO
+                     timing bound and error of the cyclic-prefix CFO estimate; inter-carrier interference of a CFO;
+                     ergodic capacity and the best fixed rate of a fading link
   metrics.py         EVM, NMSE
   sim/runner.py      Monte Carlo engine: error-count stopping, multiprocessing, seeded per point
   experiments/       one module per experiment: trial function + run() + figures + acceptance check
@@ -715,16 +783,18 @@ tests/               unit tests per block, regression tests against theory, end-
 | `test_nms_study.py` | a larger iteration limit only continues words that have not converged; the α scan and the convergence study share code words |
 | `test_rate_matching.py` | k0 table for both graphs; limited buffer; bit selection and interleaving equal the spec's loops for rv 0–3, Q_m 1–8, short / full / repeated E; punctured and filler bits never sent; rate recovery is the transpose; repetition and HARQ combining add LLRs |
 | `test_crc.py` | every CRC vs. bit-by-bit long division and published check values; linearity; single errors and bursts up to L always caught; exactly 2^(n−L) of all 2^n error patterns missed |
-| `test_transport.py` | base graph and CRC rules at their boundaries; segmentation and E_r vs. the spec's loops; encoder equals the chain of its parts; noiseless round trips (1–3 blocks, 1–2 layers, QPSK–256QAM, LBRM); a lost block is located; a valid but wrong code word is caught |
+| `test_transport.py` | base graph and CRC rules at their boundaries; segmentation and E_r vs. the spec's loops; encoder equals the chain of its parts; noiseless round trips (1–3 blocks, 1–2 layers, QPSK–256QAM, LBRM); a lost block is located; a valid but wrong code word is caught; a very reliable channel with a deep fade does not upset any decoder |
 | `test_coded_fading.py` | scrambling sequence; the payload survives the link only with descrambling; every receiver decodes at high SNR and fails at very low SNR, as the reference predicts; the acceptance logic rejects a link that is too good, too lossy or lets an error through |
 | `test_mimo.py` | correlation matrices vs. their definition, positive semi-definite for all sizes, correction constant of the specification; MIMO TDL equals the SISO channel for one antenna pair, is linear, has the requested correlation; Y = H·X; layer mapping vs. Table 7.3.1.3-1; ZF and MMSE: exact without noise, equal to the one-tap equaliser for one antenna, MMSE equal to the textbook covariance form, reported noise = measured error, unbiased, SINR never below ZF; LLRs equal joint maximum likelihood on an orthogonal channel; square ZF vs. the Rayleigh closed form; the acceptance logic rejects wrong orderings and dishonest LLRs |
 | `test_kbest.py` | QR factors of the extended channel; sorting rule; full search equals exhaustive maximum likelihood (QPSK 4×4, 16QAM and 64QAM 2×2) with every preprocessing; LLRs equal Sionna's K-best (5 cases, K = 4 to 256); one survivor = successive cancellation; one stream = the scalar demapper; clipping of missing counter-hypotheses; complexity counts by hand; the coded link; the acceptance logic rejects a K-best that loses to MMSE, a gain that falls with K or an undetected error |
 | `test_sync.py` | PSS and SSS of all 1008 cells equal py3gpp's; m-sequence autocorrelation; mapping vs. Table 7.4.3.1-1; sinc² loss of the peak; the cyclic prefix sees the CFO modulo one subcarrier; exact timing, CFO and cell identity without noise for seven offsets, four numerologies, FFT sizes and block positions; fractions of a sample; timing bound = numerical Fisher information; CFO theory = the textbook form for white signals; errors follow both in AWGN; the acceptance logic rejects errors that are too large, too small or a missed block |
 | `test_residual_cfo.py` | leakage between subcarriers = the DFT of the rotation; its powers add up to one; half the interference at the edges of the band; received grid = attenuation, common phase and interference written out as a sum, for three numerologies; CFO from the DM-RS over its whole range for 2, 3 and 4 DM-RS symbols, its wrap-around beyond, its error vs. theory; tracking rescues slots the plain receiver loses; the whole link from unknown time and CFO; the acceptance logic rejects interference off theory, a loss that stays after tracking, an uncorrected receiver without loss or an undetected error |
+| `test_tbs.py` | MCS Table 1 and 10,431 transport block sizes equal py3gpp's (every MCS, 1 to 273 RB, 1 to 4 layers); size and highest efficiency of Tables 1–3; MCS 13 on 51 RB step by step; the boundary at N_info = 3824; sizes never fall as the allocation grows; no padding after segmentation; TBS_LBRM; refused inputs |
+| `test_link_adaptation.py` | the fit recovers a known waterfall; the effective SNR of a flat channel is its SNR; the choice takes the fastest MCS that meets the BLER target, or the most robust one, and a margin moves it; the offset of the table is found again; an MCS without a chance is not decoded; ergodic capacity and best fixed rate vs. simulation; every MCS of a slot sees the same channel and noise; the trial at very high and very low SNR; the acceptance logic rejects throughput above the limit, a choice per slot that does not help, a wrong prediction or undetected errors |
 | `test_reproduce.py` | every config and README figure is in the manifest; reproduce runs end to end |
 
 `pytest -m "not slow"` runs in about a minute and is what CI runs on every push. `pytest` adds the full
-sweeps with their acceptance checks (about 215 minutes on 4 cores; the eight coded sweeps dominate).
+sweeps with their acceptance checks (about 240 minutes on 4 cores; the nine coded sweeps dominate).
 
 ## Roadmap
 
@@ -736,7 +806,8 @@ sweeps with their acceptance checks (about 215 minutes on 4 cores; the eight cod
 - [x] CRC, code block segmentation, LDPC BG1 and base graph selection: the DL-SCH coding chain (38.212 §7.2)
 - [x] LDPC chain against NVIDIA Sionna; min-sum factor scan and iteration convergence
 - [x] Coded PDSCH through OFDM and TDL-C fading, against the limit for the channels drawn
-- [ ] Transport block size (38.214) with LBRM, HARQ
+- [x] MCS tables and transport block size (38.214) with TBS_LBRM
+- [ ] HARQ with incremental redundancy
 - [x] LDPC min-sum core in C++ (pybind11), bit-identical to NumPy
 - [x] Fixed-point LDPC decoder study
 - [x] 2×2 / 4×4 spatial multiplexing with antenna correlation: ZF and MMSE with soft output
@@ -744,4 +815,5 @@ sweeps with their acceptance checks (about 215 minutes on 4 cores; the eight cod
 - [x] Synchronisation: PSS timing, fractional and integer CFO, cell identity
 - [x] Residual CFO: inter-carrier interference, its effect on BLER, compensation in the link
 - [ ] Memory-polynomial DPD (EVM / ACLR)
-- [ ] Link adaptation with OLLA (38.214)
+- [x] Link adaptation: BLER table of every MCS, choice per slot, throughput against the Shannon limit
+- [ ] Outer loop (OLLA), CQI feedback and its delay
